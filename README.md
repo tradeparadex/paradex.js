@@ -237,6 +237,50 @@ const result = await client.withdraw('USDC', '100', bridgeCall);
 await client.waitForTransaction(result.hash);
 ```
 
+### Withdraw from an EVM-owned account
+
+An EVM-owned (EIP-191) account is one whose on-chain owner is an EVM wallet, for example a Privy embedded wallet or MetaMask. Paradex creates these for wallets that log in with one signature. They have no Stark key: do not use `Client.fromEthSigner` for them, which derives a key for a different account (with the determinism guard on, it refuses with `evm_owned_account`).
+
+`Client.fromEvmOwner` signs each transaction with the owner wallet (`personal_sign` over the Starknet transaction hash), one wallet prompt per withdrawal. The account address is looked up from the wallet; pass `accountAddress` to act on an EVM sub-account the same wallet owns.
+
+```typescript
+import * as Paradex from '@paradex/sdk';
+
+const config = await Paradex.Config.fetch('testnet');
+
+// Any of: ethers Signer, viem WalletClient/LocalAccount, or an EIP-1193
+// provider (window.ethereum, a Privy embedded wallet's provider).
+const signer = Paradex.EvmOwnerSigner.fromEip1193({
+  provider: await privyWallet.getEthereumProvider(),
+  address: privyWallet.address,
+});
+// const signer = Paradex.EvmOwnerSigner.fromEthers(ethersSigner);
+// const signer = Paradex.EvmOwnerSigner.fromViem({ client: walletClient, account });
+
+const client = await Paradex.Client.fromEvmOwner({ config, signer });
+
+// Build the bridge call for the amount that arrives after socialized loss.
+const amount = '100';
+const receivable = await client.getReceivableAmount('USDC', amount);
+const bridgeCall = Paradex.Bridge.starkgateWithdrawCall({
+  config,
+  token: 'USDC',
+  l1Recipient: await signer.getAddress(),
+  amountChain: receivable.receivableAmountChain,
+});
+
+// paraclear.withdraw + bridge call in one atomic transaction.
+const { hash } = await client.withdraw('USDC', amount, bridgeCall);
+await client.waitForTransaction(hash);
+```
+
+Notes:
+
+- `paraclear.withdraw` moves the funds into the account contract's own Starknet token balance, and the bridge call moves them out in the same transaction. Don't use `paraclear.transfer` as a bridge call: it credits another account's Paraclear balance, not the bridge.
+- A custom signer (an MPC or embedded-wallet API) must `personal_sign` the 32 hash bytes, not their hex text. The SDK checks that each signature recovers to the owner before it sends, so a wrong encoding fails with a clear error.
+- The fee is estimated without account validation, so the wallet signs only once, and a fixed L2 gas allowance covers the account's EIP-191 check.
+- `getTokenBalance` and `getMaxWithdraw` are not available on this client: the full node returns account data only to authenticated callers. Read balances from the REST API (`GET /v1/balance`) with the account's JWT.
+
 ## TypeScript Support
 
 The SDK is written in TypeScript and provides full type definitions out of the box.
@@ -575,6 +619,8 @@ For a full React application example, see: [paradex-react-example](https://githu
 | `waitForTransaction(hash, options?)`  | Wait for transaction confirmation      | `TransactionReceipt`   |
 | `getAddress()`                        | Get account address                    | `string`               |
 | `getProvider()`                       | Get underlying provider                | `DefaultProvider`      |
+
+`Client.fromEvmOwner({ config, signer, accountAddress? })` returns an `EvmOwnerClient` with `withdraw`, `getReceivableAmount`, `getSocializedLossFactor`, `waitForTransaction`, `getAddress` and `getOwnerAddress`. Owner signers: `EvmOwnerSigner.fromEthers`, `EvmOwnerSigner.fromViem`, `EvmOwnerSigner.fromEip1193`. Bridge calls: `Bridge.starkgateWithdrawCall`.
 
 ### Configuration
 

@@ -270,7 +270,7 @@ export async function getReceivableAmount(
   };
 }
 
-interface WithdrawParams {
+export interface WithdrawParams {
   readonly config: ParadexConfig;
   /**
    * Account to withdraw from.
@@ -327,21 +327,7 @@ export async function withdraw(
     throw new Error(`Token ${params.token} is not supported`);
   }
 
-  const chainAmountBn = toChainSize(
-    params.amount,
-    params.config.paraclearDecimals,
-  );
-
-  const txnInvocation = [
-    {
-      contractAddress: params.config.paraclearAddress,
-      entrypoint: 'withdraw',
-      calldata: [token.l2TokenAddress, chainAmountBn.toString()],
-    },
-    ...(Array.isArray(params.bridgeCall)
-      ? params.bridgeCall
-      : [params.bridgeCall]),
-  ];
+  const txnInvocation = buildWithdrawCalls(params);
 
   // Estimate fees to get proper resource bounds
   const fees = await params.account.estimateInvokeFee(txnInvocation);
@@ -352,6 +338,36 @@ export async function withdraw(
   });
 
   return { hash: result.transaction_hash as Hex };
+}
+
+/**
+ * The calls a withdrawal signs: `paraclear.withdraw` of `amount`, then the
+ * bridge call(s), in one atomic batch.
+ */
+export function buildWithdrawCalls(
+  params: Pick<WithdrawParams, 'config' | 'token' | 'amount' | 'bridgeCall'>,
+): Starknet.Call[] {
+  const token = params.config.bridgedTokens[params.token];
+
+  if (token == null) {
+    throw new Error(`Token ${params.token} is not supported`);
+  }
+
+  const chainAmountBn = toChainSize(
+    params.amount,
+    params.config.paraclearDecimals,
+  );
+
+  return [
+    {
+      contractAddress: params.config.paraclearAddress,
+      entrypoint: 'withdraw',
+      calldata: [token.l2TokenAddress, chainAmountBn.toString()],
+    },
+    ...(Array.isArray(params.bridgeCall)
+      ? params.bridgeCall
+      : [params.bridgeCall]),
+  ];
 }
 
 function fromChainSize(size: BigNumber, decimals: number): BigNumber {
