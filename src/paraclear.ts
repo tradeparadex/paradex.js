@@ -321,12 +321,6 @@ interface TransactionResult {
 export async function withdraw(
   params: WithdrawParams,
 ): Promise<TransactionResult> {
-  const token = params.config.bridgedTokens[params.token];
-
-  if (token == null) {
-    throw new Error(`Token ${params.token} is not supported`);
-  }
-
   const txnInvocation = buildWithdrawCalls(params);
 
   // Estimate fees to get proper resource bounds
