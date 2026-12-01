@@ -485,6 +485,74 @@ const approvals = await builders.listApprovals(ownerJwt, {
 const leaderboard = await builders.fetchLeaderboard('30d');
 ```
 
+## Build a builder app (experimental)
+
+`BuilderApp` is the whole Builder Codes flow for a builder's web app, behind one object: connect the user's wallet, open their account and a session that approves your builder, trade with your fee, read fills, manage approvals, withdraw, and read builder stats. Builders use sessions, never subkeys. Apps that used Privy-made subkeys: see [docs/migrating-from-privy-subkeys.md](docs/migrating-from-privy-subkeys.md).
+
+```ts
+import * as Paradex from '@paradex/sdk';
+
+// An injected wallet…
+const wallet = Paradex.Wallet.fromEip1193({ provider: window.ethereum });
+// …or a Privy embedded wallet (its access token lets a verified user skip
+// the minimum-balance check when their account is opened):
+// const wallet = Paradex.Wallet.fromPrivy({
+//   provider: await embedded.getEthereumProvider(),
+//   address: embedded.address,
+//   getAccessToken,
+// });
+
+const app = await Paradex.BuilderApp.connect({
+  environment: 'testnet', // 'prod' | 'testnet' | 'nightly'
+  wallet,
+  builder: {
+    account: '0x<builder account>',
+    feeRate: '0.0005',
+    maxFeeRate: '0.001',
+  },
+});
+
+// One EIP-712 prompt. For a wallet with no account, the grant opens it too.
+const session = (await app.restoreSession()) ?? (await app.openSession());
+
+const order = await session.placeOrder({
+  market: 'BTC-USD-PERP',
+  side: 'BUY',
+  type: 'LIMIT',
+  size: '0.01',
+  price: '60000',
+}); // carries builder and builder_fee_rate
+await session.cancelOrder(order.id);
+const { results: fills } = await session.listFills({ pageSize: 50 }); // builder, builder_fee
+
+await app.approveBuilder(); // standalone approval, for main-key orders
+await app.listApprovals(); // needs the owner's SIWE login, see below
+await app.revokeApproval();
+await app.withdraw({ amount: '25' }); // EIP-191 by the owner, StarkGate to L1
+await app.builderStats();
+await app.leaderboard('7d');
+```
+
+| Step                         | Call                                          | Wallet prompts                  |
+| ---------------------------- | --------------------------------------------- | ------------------------------- |
+| Connect                      | `BuilderApp.connect`                          | none (connect only)             |
+| Open account without trading | `app.onboard({ referralCode })`               | 1 `personal_sign` (SIWE)        |
+| Open session (and account)   | `app.openSession()`                           | 1 EIP-712                       |
+| Orders, fills, account info  | `session.*`                                   | none                            |
+| Standalone approval          | `app.approveBuilder()`                        | 1 EIP-712                       |
+| List or revoke approvals     | `app.listApprovals()`, `app.revokeApproval()` | 1 `personal_sign` per 5 minutes |
+| Withdraw                     | `app.withdraw()`                              | 1 `personal_sign`               |
+
+Things to know:
+
+- **Deferred deploy.** A new account exists at once and deploys shortly after. Until then `session.accountInfo()` reads `onboarding_status: 'ONBOARDING'` and `is_deployed: false`, and orders may be refused with `NOT_ONBOARDED`.
+- **Owner login.** Listing and revoking approvals need the owner's own JWT, from a Sign-In with Ethereum message that must name the Paradex app's host (`SIWE_DOMAINS`). Embedded wallets (Privy) sign it silently. Injected wallets such as MetaMask warn that the message is for another site than yours, so with them prefer sending users to the Paradex app's settings page (Builder approvals), where they can list and revoke with no warning. The SDK may move these two calls to the session's own token later; their signatures will not change.
+- **One builder per session.** A session's orders may name only its grant's builder. A grant naming a builder carries no referral code; call `app.onboard({ referralCode })` first if you need one.
+- **Errors.** Every REST failure is a `ParadexApiError` with `status`, `code` and `data`. `Paradex.Errors.describe(error)` gives `{ code, status, retryable, hint }`; `Paradex.Errors.isCode(error, 'BUILDER_CODES_NOT_ENABLED')` tests one code. Codes to expect: `BUILDER_CODES_NOT_ENABLED`, `BUILDER_NOT_APPROVED`, `BUILDER_FEE_RATE_OVER_APPROVAL`, `RFQ_NOT_ENABLED`, `INVALID_REQUEST_PARAMETER` (see `error.data`), `ONBOARDING_RATE_LIMITED`, `INSUFFICIENT_MIN_CHAIN_BALANCE`, and `WALLET_REJECTED` when the user declines a prompt.
+- Only EOA wallets are supported.
+
+Runnable: `PRIVATE_KEY=0x… BUILDER_ACCOUNT=0x… yarn example:builder` runs the flow on testnet. Browser snippets: `examples/builder-app/browser.ts`.
+
 ## Best Practices
 
 ### 1. Environment Variables
