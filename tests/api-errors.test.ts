@@ -38,6 +38,13 @@ describe('describeApiError', () => {
     expect(
       describeApiError(new SessionGrantError('INVALID_FIELD', 'x')),
     ).toMatchObject({ code: 'INVALID_FIELD', retryable: false });
+    expect(describeApiError(new TypeError('fetch failed'))).toMatchObject({
+      code: 'NETWORK_ERROR',
+      retryable: true,
+    });
+    expect(
+      describeApiError(new TypeError('x is not a function')),
+    ).toMatchObject({ code: 'UNKNOWN', retryable: false });
     expect(describeApiError(new Error('boom'))).toMatchObject({
       code: 'UNKNOWN',
       hint: 'boom',

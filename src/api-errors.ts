@@ -6,12 +6,11 @@ import { SessionGrantError } from './session-typed-data.js';
 import { WalletRejectedError } from './wallet.js';
 
 /**
- * Builder-facing help for Paradex API errors: which are worth retrying and a
- * one-line hint to show or log.
+ * Builder-facing help for a Paradex API error: whether it is worth retrying
+ * and a one-line hint to show or log.
  *
  * @experimental
  */
-
 export interface ApiErrorDescription {
   /** The API error code, or an SDK code for errors raised locally. */
   readonly code: string;
@@ -103,8 +102,8 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
     hint: 'The wallet signature was refused. Contract wallets are not supported.',
   },
   EVM_SIGNATURE_VERIFICATION_FAILED: {
-    retryable: true,
-    hint: 'The sign-in message was refused (wrong domain, chain or time, or reused); sign in again.',
+    retryable: false,
+    hint: "The sign-in message was refused: wrong domain or chain, outside the server's time window, or already used.",
   },
   UNAUTHORIZED_ERROR: {
     retryable: false,
@@ -174,6 +173,20 @@ export function describeApiError(error: unknown): ApiErrorDescription {
       status,
       retryable: help?.retryable ?? (status === 429 || status >= 500),
       hint: help?.hint ?? error.message,
+    };
+  }
+  // `fetch` rejects with a TypeError when the request never got an answer:
+  // "fetch failed" (Node), "Failed to fetch" (Chrome), "NetworkError …"
+  // (Firefox), "Load failed" (Safari).
+  if (
+    error instanceof TypeError &&
+    /fetch|network|load failed/i.test(error.message)
+  ) {
+    return {
+      code: 'NETWORK_ERROR',
+      status: undefined,
+      retryable: true,
+      hint: `Paradex could not be reached: ${error.message}`,
     };
   }
   return {

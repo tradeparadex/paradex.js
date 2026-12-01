@@ -2,14 +2,14 @@
 
 Builder Codes pays a builder only for orders placed through a **session**
 whose grant approves that builder, or by an account that approved the
-builder on its own. Subkeys are not a supported path: an order a subkey
-signs pays no builder fee unless the user separately approved the builder,
-and a builder app must never hold a key that can act outside a session's
-limits.
+builder on its own. Subkeys are not a supported path for builder apps: an
+order a subkey signs pays no builder fee unless the user separately
+approved the builder, and a subkey is a long-lived key the app holds
+outside any session's grant, revocable only from the Paradex app.
 
 Some apps signed users in with Privy, let Privy create a Paradex subkey in
-the background, and traded with that subkey. Privy signs without a prompt,
-so the subkey step went unnoticed. With an injected wallet (MetaMask) the
+the background, and traded with that subkey. The app had turned off
+Privy's signing confirmation, so the subkey step went unnoticed. With an injected wallet (MetaMask) the
 same flow asks the user to sign a subkey registration.
 
 ## What changes
@@ -88,7 +88,9 @@ same flow asks the user to sign a subkey registration.
 
 - **Owner login prompt.** `listApprovals()` and `revokeApproval()` need the
   owner's own login: a Sign-In with Ethereum message naming the Paradex app
-  (for example `app.testnet.paradex.trade`). Privy signs it silently. An
+  (for example `app.testnet.paradex.trade`). Privy's embedded wallet signs
+  it with no domain warning (behind its usual confirmation, unless the app
+  turned that off). An
   injected wallet such as MetaMask warns that the message is for another
   site than yours. For those users, link to the Paradex app's settings page
   (Builder approvals) instead: it lists and revokes approvals with no

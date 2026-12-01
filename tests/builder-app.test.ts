@@ -19,6 +19,8 @@ const API = 'https://api.testnet.paradex.trade';
 const NOW = Math.floor(Date.now() / 1000);
 
 interface Server {
+  /** Grants the status route reports as revoked. */
+  revoked: Set<string>;
   exists: boolean;
   signerType: string;
   sessions: unknown[];
@@ -47,11 +49,27 @@ function respond(server: Server, req: HttpRequest): HttpResponse {
     return {
       status: 200,
       body: {
-        grant_id: '0xgrant',
+        grant_id: `0xg${server.sessions.length}`,
         expires_at: body.grant.expiresAt * 1000,
         accounts: [body.grant.account, ...body.grant.subaccounts],
       },
     };
+  }
+  const status = path.match(/^\/v2\/sessions\/(.+)\/status$/);
+  if (req.method === 'GET' && status != null) {
+    const id = status[1] ?? '';
+    return {
+      status: 200,
+      body: {
+        grant_id: id,
+        state: server.revoked.has(id) ? 'revoked' : 'active',
+      },
+    };
+  }
+  const grant = path.match(/^\/v2\/sessions\/([^/]+)$/);
+  if (req.method === 'DELETE' && grant != null) {
+    server.revoked.add(grant[1] ?? '');
+    return { status: 204, body: '' };
   }
   if (req.method === 'GET' && path === '/v1/system/time') {
     return { status: 200, body: { server_time: NOW * 1000 } };
@@ -158,6 +176,7 @@ async function setup(
 ): Promise<Setup> {
   const key = ethers.Wallet.createRandom();
   const server: Server = {
+    revoked: new Set(),
     exists: true,
     signerType: 'eip191',
     sessions: [],
@@ -206,6 +225,11 @@ describe('BuilderApp.connect', () => {
     [{ account: BUILDER, feeRate: '0.000000001' }, /8 decimal/],
     [
       { account: BUILDER, feeRate: '0.001', maxFeeRate: '0.0005' },
+      /maxFeeRate/,
+    ],
+    [{ account: BUILDER, feeRate: '0.001', maxFeeRate: 'abc' }, /maxFeeRate/],
+    [
+      { account: BUILDER, feeRate: '0.001', maxFeeRate: '0.000000001' },
       /maxFeeRate/,
     ],
   ])('refuses builder %j', async (builder, error) => {
@@ -530,5 +554,88 @@ describe('estimateBuilderFee', () => {
     expect(() =>
       estimateBuilderFee({ size: 'x', price: '1', feeRate: '0.0005' }),
     ).toThrow(/non-negative/);
+  });
+});
+
+describe('restoring sessions', () => {
+  test('skips and deletes a session the server reports revoked', async () => {
+    const { app, server, storage } = await setup();
+    const older = await app.openSession();
+    const newer = await app.openSession();
+    server.revoked.add(newer.session.grantId);
+    const restored = await app.restoreSession();
+    expect(restored?.session.grantId).toBe(older.session.grantId);
+    expect(await storage.get(newer.session.key.publicKey)).toBeUndefined();
+  });
+
+  test('a revoked session is never restored again', async () => {
+    const { app, storage } = await setup();
+    const session = await app.openSession();
+    await session.revoke();
+    // Deleting the key is fire-and-forget; let it settle.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await storage.get(session.session.key.publicKey)).toBeUndefined();
+    expect(await app.restoreSession()).toBeUndefined();
+  });
+
+  test('keeps a session whose status cannot be read', async () => {
+    const { app, server } = await setup();
+    const session = await app.openSession();
+    server.override = (req) =>
+      req.url.endsWith('/status') ? { status: 503, body: '' } : undefined;
+    expect((await app.restoreSession())?.session.grantId).toBe(
+      session.session.grantId,
+    );
+  });
+
+  test('skips a session whose ceiling is under the fee rate', async () => {
+    const { app, storage, transport } = await setup();
+    await app.openSession(); // ceiling 0.001
+    const pricier = track(
+      await BuilderApp.connect({
+        environment: 'testnet',
+        wallet: app.wallet,
+        builder: { account: BUILDER, feeRate: '0.002' },
+        config: configFactory(),
+        storage,
+        transport,
+      }),
+    );
+    expect(await pricier.restoreSession()).toBeUndefined();
+  });
+
+  test('refuses an order fee above the session ceiling', async () => {
+    const { app, requests } = await setup();
+    const session = await app.openSession();
+    await expect(
+      session.placeOrder({
+        market: 'BTC-USD-PERP',
+        side: 'BUY',
+        type: 'MARKET',
+        size: '0.01',
+        builderFeeRate: '0.0011',
+      }),
+    ).rejects.toThrow(/above the session's approved 0.001/);
+    expect(requests('POST', '/v1/orders')).toHaveLength(0);
+  });
+
+  test('lists order history with its filters', async () => {
+    const { app, requests, server } = await setup();
+    server.override = (req) =>
+      req.url.includes('/v1/orders-history')
+        ? { status: 200, body: { results: [], next: null, prev: null } }
+        : undefined;
+    const session = await app.openSession();
+    await session.listOrdersHistory({
+      market: 'BTC-USD-PERP',
+      status: 'CLOSED',
+      side: 'BUY',
+      clientId: 'c1',
+      startAt: 1,
+    });
+    const [req] = requests('GET', '/v1/orders-history');
+    expect(new URL(req?.url ?? '').search).toBe(
+      '?market=BTC-USD-PERP&start_at=1&side=BUY&status=CLOSED&client_id=c1',
+    );
   });
 });

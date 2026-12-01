@@ -1,5 +1,5 @@
 import { jwtExpiry } from './session-auth.js';
-import type { SessionUtm } from './session-connector.js';
+import { SYSTEM_TIME_PATH, type SessionUtm } from './session-connector.js';
 import {
   fetchTransport,
   SessionApiError,
@@ -64,6 +64,8 @@ export class OwnerAuth {
   >();
 
   private readonly inflight = new Map<string, Promise<string>>();
+  /** Bumped by `logout()`, so a login in flight then is not cached. */
+  private generation = 0;
 
   constructor(params: OwnerAuthParams) {
     this.params = params;
@@ -93,13 +95,19 @@ export class OwnerAuth {
 
   /** Drops the cached owner tokens. */
   logout(): void {
+    this.generation++;
     this.tokens.clear();
+    this.inflight.clear();
   }
 
   private async mint(account: string): Promise<string> {
     const { wallet } = this.params;
     const address = await wallet.getAddress();
-    const issuedAt = this.now();
+    const generation = this.generation;
+    // The server's clock: it refuses a message issued in its future, or
+    // expired by its clock, so a device clock off by 30 s would fail.
+    const issuedAt = await this.serverTime();
+    const skew = issuedAt - this.now();
     const message = buildSiweMessage({
       domain: this.params.siweDomain,
       address,
@@ -131,11 +139,36 @@ export class OwnerAuth {
         message: `POST ${EVM_AUTH_PATH} returned no jwt_token`,
       });
     }
-    this.tokens.set(account, {
-      token,
-      expiresAt: jwtExpiry(token) ?? issuedAt + SIWE_AUTH_MAX_TTL,
-    });
+    if (generation === this.generation) {
+      // Kept in device-clock seconds, which `login` compares against.
+      this.tokens.set(account, {
+        token,
+        expiresAt: (jwtExpiry(token) ?? issuedAt + SIWE_AUTH_MAX_TTL) - skew,
+      });
+    }
     return token;
+  }
+
+  /** The server's clock in whole seconds, from `GET /v1/system/time`. */
+  private async serverTime(): Promise<number> {
+    const response = await this.transport({
+      method: 'GET',
+      url: `${this.params.apiUrl}${SYSTEM_TIME_PATH}`,
+      headers: {},
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new SessionApiError(response.status, response.body);
+    }
+    const ms = Number(
+      (response.body as { server_time?: unknown } | null)?.server_time,
+    );
+    if (!Number.isSafeInteger(ms) || ms <= 0) {
+      throw new SessionApiError(response.status, {
+        error: 'INVALID_RESPONSE',
+        message: `GET ${SYSTEM_TIME_PATH} returned no server_time`,
+      });
+    }
+    return Math.floor(ms / 1000);
   }
 
   /**
@@ -157,7 +190,7 @@ export class OwnerAuth {
       statement: SIWE_ONBOARDING_STATEMENT,
       chainId: this.params.ethereumChainId,
       nonce: siweNonce(),
-      issuedAt: this.now(),
+      issuedAt: await this.serverTime(),
     });
     const signature = await wallet.signMessage(message);
     const publicKey = recoverPersonalSignPublicKey(message, signature, address);

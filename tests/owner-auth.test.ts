@@ -15,21 +15,38 @@ interface Setup {
   advance: (seconds: number) => void;
 }
 
-function firstRequest(
+/** How many requests other than the server time read were sent. */
+function posts(
+  transport: jest.Mock<Promise<HttpResponse>, [HttpRequest]>,
+): number {
+  return transport.mock.calls.filter(
+    ([r]) => !r.url.endsWith('/v1/system/time'),
+  ).length;
+}
+
+/** The first request other than the server time read. */
+function authRequest(
   transport: jest.Mock<Promise<HttpResponse>, [HttpRequest]>,
 ): HttpRequest {
-  const req = transport.mock.calls[0]?.[0];
+  const req = transport.mock.calls
+    .map(([r]) => r)
+    .find((r) => !r.url.endsWith('/v1/system/time'));
   if (req == null) throw new Error('no request sent');
   return req;
 }
 
 function setup(
-  respond: (req: HttpRequest) => HttpResponse,
+  respond: (req: HttpRequest) => HttpResponse | Promise<HttpResponse>,
   wallet?: ParadexWallet,
+  serverNow = NOW,
 ): Setup {
   const key = ethers.Wallet.createRandom();
   const w = wallet ?? walletFromEthers({ signer: key, chainId: 11155111 });
-  const transport = mockTransport(respond);
+  const transport = mockTransport(async (req) =>
+    new URL(req.url).pathname === '/v1/system/time'
+      ? { status: 200, body: { server_time: serverNow * 1000 } }
+      : await respond(req),
+  );
   let now = NOW;
   const auth = new OwnerAuth({
     wallet: w,
@@ -64,9 +81,9 @@ describe('OwnerAuth.login', () => {
     }));
     const token = await auth.login(MAIN);
     expect(await auth.login(MAIN)).toBe(token);
-    expect(transport).toHaveBeenCalledTimes(1);
+    expect(posts(transport)).toBe(1);
 
-    const req = firstRequest(transport);
+    const req = authRequest(transport);
     expect(req.method).toBe('POST');
     expect(req.url).toBe(
       'https://api.testnet.paradex.trade/v2/auth?token_usage=interactive',
@@ -84,7 +101,7 @@ describe('OwnerAuth.login', () => {
 
     advance(271);
     await auth.login(MAIN);
-    expect(transport).toHaveBeenCalledTimes(2);
+    expect(posts(transport)).toBe(2);
   });
 
   test('shares one prompt between concurrent callers', async () => {
@@ -93,7 +110,7 @@ describe('OwnerAuth.login', () => {
       body: { jwt_token: jwtFor(MAIN, NOW + 300) },
     }));
     await Promise.all([auth.login(MAIN), auth.login(MAIN)]);
-    expect(transport).toHaveBeenCalledTimes(1);
+    expect(posts(transport)).toBe(1);
   });
 
   test('throws the API error and a missing token', async () => {
@@ -123,8 +140,44 @@ describe('OwnerAuth.login', () => {
       wallet,
     );
     await expect(auth.login(MAIN)).rejects.toThrow(/recovers to/);
-    expect(transport).not.toHaveBeenCalled();
+    expect(posts(transport)).toBe(0);
   });
+});
+
+test('dates the message by the server clock, not the device clock', async () => {
+  // The device clock runs 100 s fast; the server is at NOW.
+  const { auth, transport, advance } = setup(
+    () => ({ status: 200, body: { jwt_token: jwtFor(MAIN, NOW + 300) } }),
+    undefined,
+    NOW,
+  );
+  advance(100);
+  await auth.login(MAIN);
+  const message = siwe(authRequest(transport));
+  expect(message).toContain('Issued At: 2025-12-02T00:00:00Z');
+  expect(message).toContain('Expiration Time: 2025-12-02T00:05:00Z');
+  // The token's expiry is kept in device time: still cached 200 s later.
+  advance(200);
+  await auth.login(MAIN);
+  expect(posts(transport)).toBe(1);
+});
+
+test('a login in flight during logout is not cached', async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { auth, transport } = setup(async () => {
+    await gate;
+    return { status: 200, body: { jwt_token: jwtFor(MAIN, NOW + 300) } };
+  });
+  const first = auth.login(MAIN);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  auth.logout();
+  release();
+  await first;
+  await auth.login(MAIN);
+  expect(posts(transport)).toBe(2);
 });
 
 describe('OwnerAuth.onboard', () => {
@@ -135,7 +188,7 @@ describe('OwnerAuth.onboard', () => {
       marketingCode: 'launch:abc',
       utm: { source: 'x', campaign: 'y' },
     });
-    const req = firstRequest(transport);
+    const req = authRequest(transport);
     expect(req.url).toBe('https://api.testnet.paradex.trade/v2/onboarding');
     expect(siwe(req)).toContain('\n\nParadex Onboarding\n');
     expect(siwe(req)).not.toContain('Expiration Time');
@@ -160,7 +213,7 @@ describe('OwnerAuth.onboard', () => {
       wallet,
     );
     await auth.onboard(MAIN);
-    const req = firstRequest(transport);
+    const req = authRequest(transport);
     expect(req.headers['PARADEX-PRIVY-ACCESS-TOKEN']).toBe('privy-1');
     expect(JSON.parse(req.body ?? '{}')).toEqual({
       public_key: key.signingKey.publicKey,

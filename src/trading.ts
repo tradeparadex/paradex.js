@@ -1,15 +1,12 @@
 import { SessionApiError } from './session-transport.js';
 
-/**
- * REST shapes for orders, fills and account info, as `/v1` returns them.
- * Fields are the API's own snake_case names; decimals are strings, times are
- * milliseconds. The server may add fields.
- *
- * @experimental
- */
+// REST shapes for orders, fills and account info, as `/v1` returns them.
+// Fields are the API's own snake_case names; decimals are strings, times are
+// milliseconds. The server may add fields.
 
 export type OrderStatus = 'NEW' | 'UNTRIGGERED' | 'OPEN' | 'CLOSED';
 
+/** @experimental */
 export interface Order {
   readonly id: string;
   readonly account: string;
@@ -37,6 +34,7 @@ export interface Order {
   readonly builder_fee_rate?: string;
 }
 
+/** @experimental */
 export interface Fill {
   readonly id: string;
   readonly account: string;

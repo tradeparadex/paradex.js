@@ -123,13 +123,32 @@ function eip1193Wallet(
     resolved = assertAddress(first);
     return resolved;
   };
+  // A wallet the user switched to another account would sign for that
+  // account (or refuse `from`): fail with a clear error instead.
+  const signer = async (): Promise<string> => {
+    const from = await getAddress();
+    // A provider that cannot answer leaves the check to the wallet itself.
+    const accounts = await provider
+      .request({ method: 'eth_accounts' })
+      .catch(() => undefined);
+    const current = Array.isArray(accounts) ? accounts[0] : undefined;
+    if (
+      typeof current === 'string' &&
+      current.toLowerCase() !== from.toLowerCase()
+    ) {
+      throw new Error(
+        `The wallet switched from ${from} to ${current}; connect again`,
+      );
+    }
+    return from;
+  };
   return {
     kind,
     getAddress,
     getChainId: async () =>
       parseChainId(await provider.request({ method: 'eth_chainId' })),
     signTypedData: async (typedData) => {
-      const from = await getAddress();
+      const from = await signer();
       return asSignature(
         await walletCall(
           async () =>
@@ -141,7 +160,7 @@ function eip1193Wallet(
       );
     },
     signMessage: async (message) => {
-      const from = await getAddress();
+      const from = await signer();
       return asSignature(
         await walletCall(
           async () =>

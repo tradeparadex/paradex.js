@@ -133,3 +133,18 @@ describe('walletFromEthers', () => {
     await expect(wallet.getChainId()).rejects.toThrow(/chainId/);
   });
 });
+
+test('refuses to sign after the user switches wallet accounts', async () => {
+  let current = '0x' + '1'.repeat(40);
+  const p = provider((method) => {
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') {
+      return [current];
+    }
+    return '0xsig';
+  });
+  const wallet = walletFromEip1193({ provider: p });
+  expect(await wallet.signMessage('x')).toBe('0xsig');
+  current = '0x' + '2'.repeat(40);
+  await expect(wallet.signMessage('x')).rejects.toThrow(/switched/);
+  await expect(wallet.signTypedData(TYPED)).rejects.toThrow(/switched/);
+});

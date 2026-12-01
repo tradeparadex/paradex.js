@@ -30,6 +30,7 @@ import {
 import {
   builderAddress,
   canonicalFelt,
+  nowSeconds,
   type SessionEnvironment,
   type SessionGrantError,
 } from './session-typed-data.js';
@@ -49,15 +50,6 @@ import {
   walletOwnerSigner,
   type ParadexWallet,
 } from './wallet.js';
-
-/**
- * Everything a builder's web app does with Paradex, behind one object:
- * open the user's account and a trading session that approves the builder,
- * trade with the builder fee, read fills, manage approvals, withdraw, and
- * read builder stats. Builders never use subkeys.
- *
- * @experimental
- */
 
 export type BuilderAppEnvironment = 'prod' | 'testnet' | 'nightly';
 
@@ -192,6 +184,14 @@ function sameFelt(a: string, b: string): boolean {
   return canonicalFelt(a) === canonicalFelt(b);
 }
 
+/**
+ * Everything a builder's web app does with Paradex, behind one object:
+ * open the user's account and a trading session that approves the builder,
+ * trade with the builder fee, read fills, manage approvals, withdraw, and
+ * read builder stats. Builders never use subkeys.
+ *
+ * @experimental
+ */
 export class BuilderApp {
   readonly environment: BuilderAppEnvironment;
   readonly wallet: ParadexWallet;
@@ -264,6 +264,7 @@ export class BuilderApp {
     if (toChainQuantums(feeRate, 'builder.feeRate') === '0') {
       throw new Error('builder.feeRate must be above 0');
     }
+    toChainQuantums(maxFeeRate, 'builder.maxFeeRate');
     if (new BigNumber(maxFeeRate).isLessThan(feeRate)) {
       throw new Error('builder.maxFeeRate must be at least builder.feeRate');
     }
@@ -337,22 +338,62 @@ export class BuilderApp {
   }
 
   /**
-   * The newest stored session of this wallet's account that approves the
-   * app's builder, or `undefined`. Ended sessions are dropped from storage.
+   * The newest stored session of this wallet's account that can still place
+   * the app's orders, or `undefined`: its grant approves the app's builder
+   * at a ceiling of at least `feeRate`, and the server reports it active.
+   * Sessions the server reports revoked or expired are deleted from
+   * storage. When the status cannot be read (offline), the session is kept
+   * and returned; its first call re-checks it.
    */
   async restoreSession(
     options: Pick<OpenBuilderSessionOptions, 'onDropped'> = {},
   ): Promise<BuilderSession | undefined> {
+    const now = this.now();
     const sessions = (await this.connector.restore()).filter(
       (s) =>
         sameFelt(s.grant.account, this.accountState.address) &&
-        sameFelt(s.grant.builder.account, this.builder.account),
+        sameFelt(s.grant.builder.account, this.builder.account) &&
+        new BigNumber(s.grant.builder.maxFeeRate).gte(this.builder.feeRate) &&
+        (s.grant.builder.expiresAt === 0 || s.grant.builder.expiresAt > now),
     );
     sessions.sort((a, b) => b.grant.issuedAt - a.grant.issuedAt);
-    const newest = sessions[0];
-    return newest != null
-      ? this.sessionFor(newest, options.onDropped)
-      : undefined;
+    for (const session of sessions) {
+      const state = await this.grantState(session.grantId);
+      if (state === 'revoked' || state === 'expired') {
+        await this.connector.forget(session);
+        continue;
+      }
+      return this.sessionFor(session, options.onDropped);
+    }
+    return undefined;
+  }
+
+  /**
+   * `GET /v2/sessions/{grant_id}/status`, which needs no token. `undefined`
+   * when the state cannot be read.
+   */
+  private async grantState(grantId: string): Promise<string | undefined> {
+    let response;
+    try {
+      response = await this.transport({
+        method: 'GET',
+        url: `${this.apiUrl}/v2/sessions/${encodeURIComponent(grantId)}/status`,
+        headers: {},
+      });
+    } catch {
+      return undefined;
+    }
+    if (response.status === 404) {
+      const error = (response.body as { error?: unknown } | null)?.error;
+      return error === 'NOT_FOUND' ? 'revoked' : undefined;
+    }
+    if (response.status < 200 || response.status >= 300) return undefined;
+    const state = (response.body as { state?: unknown } | null)?.state;
+    return typeof state === 'string' ? state : undefined;
+  }
+
+  private now(): number {
+    return (this.params.now ?? nowSeconds)();
   }
 
   /** Deletes a session's key from storage (after it ends). */
@@ -375,7 +416,12 @@ export class BuilderApp {
         ? { webSocketFactory: this.params.webSocketFactory }
         : {}),
       ...(this.params.now != null ? { now: this.params.now } : {}),
-      ...(onDropped != null ? { onDropped } : {}),
+      // A session that ended is never usable again: delete its key so
+      // restoreSession() does not offer it.
+      onDropped: (reason) => {
+        void this.connector.forget(session).catch(() => undefined);
+        onDropped?.(reason);
+      },
     });
     return new BuilderSession(session, accounts, this.builder);
   }
@@ -433,11 +479,6 @@ export class BuilderApp {
       await this.ownerAuth.login(this.accountState.address),
       builderAccount ?? this.builder.account,
     );
-  }
-
-  /** The owner's main-key JWT, for calls the SDK does not wrap. */
-  async ownerToken(): Promise<string> {
-    return await this.ownerAuth.login(this.accountState.address);
   }
 
   /**
@@ -532,10 +573,22 @@ export class BuilderSession {
 
   /** Signs and places an order carrying the app's builder fee. */
   async placeOrder(order: BuilderOrder, account?: string): Promise<Order> {
+    const builderFeeRate = order.builderFeeRate ?? this.builder.feeRate;
+    // The grant's ceiling, not the app's current one: a restored session
+    // may have been opened with a lower maxFeeRate.
+    if (
+      new BigNumber(builderFeeRate).isGreaterThan(
+        this.session.grant.builder.maxFeeRate,
+      )
+    ) {
+      throw new Error(
+        `builderFeeRate ${builderFeeRate} is above the session's approved ${this.session.grant.builder.maxFeeRate}`,
+      );
+    }
     return (await this.accounts.placeOrder(account ?? this.account, {
       ...order,
       builder: this.builder.account,
-      builderFeeRate: order.builderFeeRate ?? this.builder.feeRate,
+      builderFeeRate,
     })) as Order;
   }
 
@@ -633,8 +686,11 @@ export class BuilderSession {
   }
 
   /**
-   * Ends the session on the server. Its resting orders are cancelled unless
-   * `cancelOrders` is false. The grant's builder approval ends with it.
+   * Ends the session on the server and deletes its key from storage. Its
+   * resting orders, TWAPs and untriggered stops are cancelled. With
+   * `cancelOrders: false` only resting orders are kept: a grant that names
+   * a builder still has its TWAPs and untriggered stops cancelled. The
+   * grant's builder approval ends with it.
    */
   async revoke(
     options: { readonly cancelOrders?: boolean } = {},
