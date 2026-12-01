@@ -114,6 +114,37 @@ export type KnownSessionApiErrorCode =
   | 'REQUEST_NOT_ALLOWED'
   | 'IP_NOT_ALLOWED'
   | 'NOT_FOUND'
+  // EVM owner login (POST /v2/auth) and onboarding (POST /v2/onboarding)
+  | 'EVM_SIGNATURE_VERIFICATION_FAILED'
+  | 'INVALID_EVM_SIGNATURE'
+  | 'ETHEREUM_SIGNER_MISMATCH'
+  | 'INVALID_STARKNET_ADDRESS'
+  | 'PUBLIC_KEY_INVALID'
+  // Owner-only routes refuse a session token or a subkey token
+  | 'UNAUTHORIZED_ERROR'
+  // Builder Codes: approvals and orders naming a builder
+  | 'BUILDER_CODES_NOT_ENABLED'
+  | 'BUILDER_NOT_APPROVED'
+  | 'BUILDER_FEE_RATE_OVER_APPROVAL'
+  | 'BUILDER_NOT_ONBOARDED'
+  // RFQ
+  | 'RFQ_NOT_ENABLED'
+  // Orders
+  | 'VALIDATION_ERROR'
+  | 'ORDER_ID_NOT_FOUND'
+  | 'ORDER_IS_CLOSED'
+  | 'CLIENT_ORDER_ID_NOT_FOUND'
+  | 'DUPLICATED_CLIENT_ID'
+  | 'INVALID_ORDER_SIZE'
+  | 'MARKET_NOT_FOUND'
+  | 'MARKET_NOT_OPEN'
+  | 'NO_ACCESS_TO_MARKET'
+  | 'SYSTEM_STATUS_POST_ONLY'
+  | 'SYSTEM_STATUS_CANCEL_ONLY'
+  // Generic
+  | 'GEO_IP_BLOCK'
+  | 'SERVICE_UNAVAILABLE'
+  | 'INTERNAL_ERROR'
   // Raised by the SDK for a malformed server response
   | 'INVALID_RESPONSE';
 
@@ -124,6 +155,11 @@ export class SessionApiError extends Error {
   readonly status: number;
   readonly code: SessionApiErrorCode | undefined;
   readonly body: unknown;
+  /**
+   * Per-field detail the server adds to some errors, such as
+   * `INVALID_REQUEST_PARAMETER`'s `{ builder_fee_rate: "…" }`.
+   */
+  readonly data: Readonly<Record<string, unknown>> | undefined;
 
   constructor(status: number, body: unknown) {
     const record =
@@ -142,5 +178,9 @@ export class SessionApiError extends Error {
     this.status = status;
     this.code = code;
     this.body = body;
+    this.data =
+      record.data != null && typeof record.data === 'object'
+        ? (record.data as Record<string, unknown>)
+        : undefined;
   }
 }

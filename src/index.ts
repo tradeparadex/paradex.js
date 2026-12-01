@@ -1,4 +1,5 @@
 import * as _Account from './account.js';
+import * as _ApiErrors from './api-errors.js';
 import * as _Client from './client.js';
 import * as _Config from './config.js';
 import * as _Signer from './ethereum-signer.js';
@@ -7,6 +8,7 @@ import * as _EvmOwnerSigner from './evm-owner-signer.js';
 import * as _SessionKey from './session-key.js';
 import * as _SessionOwnerSigner from './session-owner-signer.js';
 import * as _SessionTypedData from './session-typed-data.js';
+import * as _Wallet from './wallet.js';
 
 // Recommended: High-level client interface
 export const Client = {
@@ -41,6 +43,23 @@ export const EvmOwnerSigner = {
   fromEthers: _EvmOwnerSigner.evmOwnerSignerFromEthers,
   fromViem: _EvmOwnerSigner.evmOwnerSignerFromViem,
   fromEip1193: _EvmOwnerSigner.evmOwnerSignerFromEip1193,
+};
+
+/**
+ * The user's EVM wallet for `BuilderApp`: an injected wallet, a Privy
+ * embedded wallet, or an ethers signer.
+ * @experimental
+ */
+export const Wallet = {
+  fromEip1193: _Wallet.walletFromEip1193,
+  fromPrivy: _Wallet.walletFromPrivy,
+  fromEthers: _Wallet.walletFromEthers,
+};
+
+/** Help for Paradex API errors. @experimental */
+export const Errors = {
+  isCode: _ApiErrors.isApiErrorCode,
+  describe: _ApiErrors.describeApiError,
 };
 
 export const Bridge = {
@@ -103,6 +122,43 @@ export {
   UNCAPPED_LIMITS,
 } from './session-typed-data.js';
 export { SessionConnector } from './session-connector.js';
+export {
+  BuilderApp,
+  BuilderSession,
+  estimateBuilderFee,
+  SIWE_DOMAINS,
+} from './builder-app.js';
+export type {
+  ApproveBuilderOptions,
+  BuilderAppAccount,
+  BuilderAppBuilder,
+  BuilderAppEnvironment,
+  BuilderAppParams,
+  BuilderOrder,
+  BuilderWithdrawParams,
+  EstimateBuilderFeeParams,
+  OpenBuilderSessionOptions,
+} from './builder-app.js';
+export { OwnerAuth } from './owner-auth.js';
+export type { OnboardOptions, OwnerAuthParams } from './owner-auth.js';
+export { WalletRejectedError } from './wallet.js';
+export type {
+  ParadexWallet,
+  WalletFromEip1193Params,
+  WalletFromEthersParams,
+  WalletFromPrivyParams,
+} from './wallet.js';
+export type { ApiErrorDescription, BuilderCancelReason } from './api-errors.js';
+export type {
+  AccountInfo,
+  Fill,
+  FillsQuery,
+  OnboardingStatus,
+  Order,
+  OrderStatus,
+  OrdersHistoryQuery,
+  Page,
+} from './trading.js';
 export { BuilderCodesClient } from './builder-codes.js';
 export type {
   BuilderApprovalRecord,
@@ -116,7 +172,11 @@ export type {
 } from './builder-codes.js';
 export { DeterminismGuardError, isContractCode } from './determinism-guard.js';
 export { SessionAccounts } from './session-accounts.js';
-export { SessionApiError } from './session-transport.js';
+export {
+  SessionApiError,
+  /** The error every Paradex REST call throws; the same class as `SessionApiError`. */
+  SessionApiError as ParadexApiError,
+} from './session-transport.js';
 export { SessionKey } from './session-key.js';
 
 // Export types for TypeScript users

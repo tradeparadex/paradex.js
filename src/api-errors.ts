@@ -1,0 +1,196 @@
+import {
+  SessionApiError,
+  type KnownSessionApiErrorCode,
+} from './session-transport.js';
+import { SessionGrantError } from './session-typed-data.js';
+import { WalletRejectedError } from './wallet.js';
+
+/**
+ * Builder-facing help for Paradex API errors: which are worth retrying and a
+ * one-line hint to show or log.
+ *
+ * @experimental
+ */
+
+export interface ApiErrorDescription {
+  /** The API error code, or an SDK code for errors raised locally. */
+  readonly code: string;
+  /** HTTP status; `undefined` for errors raised before any request. */
+  readonly status: number | undefined;
+  /** Whether the same call may succeed if retried later, unchanged. */
+  readonly retryable: boolean;
+  readonly hint: string;
+}
+
+interface Help {
+  readonly retryable: boolean;
+  readonly hint: string;
+}
+
+const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
+  BUILDER_CODES_NOT_ENABLED: {
+    retryable: false,
+    hint: 'Builder Codes is not enabled for this account yet.',
+  },
+  BUILDER_NOT_APPROVED: {
+    retryable: false,
+    hint: "The account has no live approval of this builder, or the session's grant names another builder. Approve the builder first.",
+  },
+  BUILDER_FEE_RATE_OVER_APPROVAL: {
+    retryable: false,
+    hint: "The order's builder fee rate is above the rate the user approved.",
+  },
+  BUILDER_NOT_ONBOARDED: {
+    retryable: false,
+    hint: 'The builder account is not an onboarded Paradex account.',
+  },
+  BUILDER_APPROVAL_LIMIT_REACHED: {
+    retryable: false,
+    hint: 'The account has too many live builder approvals; revoke one first.',
+  },
+  BUILDER_APPROVAL_STALE: {
+    retryable: true,
+    hint: 'The approval was replaced or revoked in the same second it was signed; sign it again.',
+  },
+  RFQ_NOT_ENABLED: {
+    retryable: false,
+    hint: 'RFQ is not enabled for this account. The owner enables it in the Paradex app.',
+  },
+  INVALID_REQUEST_PARAMETER: {
+    retryable: false,
+    hint: "A request field is invalid; the error's data names the field.",
+  },
+  VALIDATION_ERROR: {
+    retryable: false,
+    hint: 'The request failed validation.',
+  },
+  ONBOARDING_RATE_LIMITED: {
+    retryable: true,
+    hint: 'Too many new accounts were opened from this network; try again later.',
+  },
+  INSUFFICIENT_MIN_CHAIN_BALANCE: {
+    retryable: false,
+    hint: 'The wallet needs a minimum ETH or USDC balance on a supported chain to open an account, or a verified Privy login.',
+  },
+  PARENT_ADDRESS_ALREADY_ONBOARDED: {
+    retryable: false,
+    hint: 'This wallet already has a Paradex account.',
+  },
+  ETHEREUM_ADDRESS_BLOCKED: {
+    retryable: false,
+    hint: 'This wallet cannot use Paradex.',
+  },
+  ACCOUNT_NOT_ELIGIBLE: {
+    retryable: false,
+    hint: 'This account cannot take this action (for example a vault or sub-account where a main account is needed).',
+  },
+  SESSIONS_DISABLED: {
+    retryable: false,
+    hint: 'Sessions (or Builder Codes on a grant) are not enabled for this account yet.',
+  },
+  SESSION_LIMIT_REACHED: {
+    retryable: false,
+    hint: 'The account has too many live sessions; revoke one first.',
+  },
+  SESSION_REVOKED: { retryable: false, hint: 'The session was revoked.' },
+  SESSION_EXPIRED: { retryable: false, hint: 'The session expired.' },
+  GRANT_EXPIRED: {
+    retryable: true,
+    hint: "The signed message was outside the server's time window; check the device clock and sign again.",
+  },
+  INVALID_SIGNATURE: {
+    retryable: false,
+    hint: 'The wallet signature was refused. Contract wallets are not supported.',
+  },
+  EVM_SIGNATURE_VERIFICATION_FAILED: {
+    retryable: true,
+    hint: 'The sign-in message was refused (wrong domain, chain or time, or reused); sign in again.',
+  },
+  UNAUTHORIZED_ERROR: {
+    retryable: false,
+    hint: "Only the account owner's own login may do this.",
+  },
+  INVALID_TOKEN_SCOPE: {
+    retryable: false,
+    hint: 'A session cannot do this; the account owner must sign in.',
+  },
+  NOT_ONBOARDED: {
+    retryable: true,
+    hint: 'The account is not active yet (it may still be deploying).',
+  },
+  GEO_IP_BLOCK: {
+    retryable: false,
+    hint: 'Paradex is not available in this region.',
+  },
+  SERVICE_UNAVAILABLE: {
+    retryable: true,
+    hint: 'Paradex is temporarily unavailable.',
+  },
+  INTERNAL_ERROR: { retryable: true, hint: 'Paradex had an internal error.' },
+  SYSTEM_STATUS_CANCEL_ONLY: {
+    retryable: true,
+    hint: 'The exchange is in cancel-only mode.',
+  },
+  SYSTEM_STATUS_POST_ONLY: {
+    retryable: true,
+    hint: 'The exchange is in post-only mode.',
+  },
+};
+
+/** Whether `error` is a Paradex API error with `code`. */
+export function isApiErrorCode(
+  error: unknown,
+  code: KnownSessionApiErrorCode | (string & Record<never, never>),
+): error is SessionApiError {
+  return error instanceof SessionApiError && error.code === code;
+}
+
+/** A code, whether it retries and a hint for any error the SDK throws. */
+export function describeApiError(error: unknown): ApiErrorDescription {
+  if (error instanceof WalletRejectedError) {
+    return {
+      code: 'WALLET_REJECTED',
+      status: undefined,
+      retryable: true,
+      hint: 'The user rejected the wallet prompt.',
+    };
+  }
+  if (error instanceof SessionGrantError) {
+    return {
+      code: error.code,
+      status: undefined,
+      retryable: false,
+      hint: error.message,
+    };
+  }
+  if (error instanceof SessionApiError) {
+    const help =
+      error.code != null
+        ? HELP[error.code as KnownSessionApiErrorCode]
+        : undefined;
+    const status = error.status;
+    return {
+      code: error.code ?? `HTTP_${status}`,
+      status,
+      retryable: help?.retryable ?? (status === 429 || status >= 500),
+      hint: help?.hint ?? error.message,
+    };
+  }
+  return {
+    code: 'UNKNOWN',
+    status: undefined,
+    retryable: false,
+    hint: error instanceof Error ? error.message : String(error),
+  };
+}
+
+/**
+ * Why Paradex cancelled an order naming a builder, as the order's
+ * `cancel_reason` reads.
+ */
+export type BuilderCancelReason =
+  | 'BUILDER_FEES_DISABLED'
+  | 'BUILDER_FEE_INVALID'
+  | 'BUILDER_APPROVAL_EXPIRED'
+  | 'BUILDER_APPROVAL_REVOKED'
+  | 'BUILDER_FEE_RATE_OVER_APPROVAL';
