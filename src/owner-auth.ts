@@ -85,10 +85,12 @@ export class OwnerAuth {
     }
     let pending = this.inflight.get(account);
     if (pending == null) {
-      pending = this.mint(account).finally(() => {
-        this.inflight.delete(account);
+      const mint: Promise<string> = this.mint(account).finally(() => {
+        // logout() may have cleared it and a newer login taken its place.
+        if (this.inflight.get(account) === mint) this.inflight.delete(account);
       });
-      this.inflight.set(account, pending);
+      pending = mint;
+      this.inflight.set(account, mint);
     }
     return await pending;
   }

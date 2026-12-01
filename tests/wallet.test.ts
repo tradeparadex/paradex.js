@@ -148,3 +148,15 @@ test('refuses to sign after the user switches wallet accounts', async () => {
   await expect(wallet.signMessage('x')).rejects.toThrow(/switched/);
   await expect(wallet.signTypedData(TYPED)).rejects.toThrow(/switched/);
 });
+
+test('signs for a chosen account that is not the selected one', async () => {
+  const chosen = '0x' + '2'.repeat(40);
+  let allowed = ['0x' + '1'.repeat(40), chosen];
+  const p = provider((method) =>
+    method === 'eth_accounts' ? allowed : '0xsig',
+  );
+  const wallet = walletFromEip1193({ provider: p, address: chosen });
+  expect(await wallet.signMessage('x')).toBe('0xsig');
+  allowed = ['0x' + '1'.repeat(40)];
+  await expect(wallet.signMessage('x')).rejects.toThrow(/switched away/);
+});

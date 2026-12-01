@@ -131,13 +131,17 @@ function eip1193Wallet(
     const accounts = await provider
       .request({ method: 'eth_accounts' })
       .catch(() => undefined);
-    const current = Array.isArray(accounts) ? accounts[0] : undefined;
-    if (
-      typeof current === 'string' &&
-      current.toLowerCase() !== from.toLowerCase()
-    ) {
+    if (!Array.isArray(accounts) || accounts.length === 0) return from;
+    const allowed = accounts.filter((a): a is string => typeof a === 'string');
+    // Without a chosen address the wallet follows its selected account, so
+    // it must still be selected. A chosen address only has to stay allowed.
+    const ok =
+      address == null
+        ? allowed[0]?.toLowerCase() === from.toLowerCase()
+        : allowed.some((a) => a.toLowerCase() === from.toLowerCase());
+    if (!ok) {
       throw new Error(
-        `The wallet switched from ${from} to ${current}; connect again`,
+        `The wallet switched away from ${from} (now ${allowed[0] ?? 'none'}); connect again`,
       );
     }
     return from;

@@ -12,7 +12,11 @@ import type { WithdrawResult } from './client.js';
 import { fetchConfig, type ParadexConfig } from './config.js';
 import { EvmOwnerClient, starkgateWithdrawCall } from './evm-owner-client.js';
 import { OwnerAuth, type OnboardOptions } from './owner-auth.js';
-import { SessionAccounts, type GrantStatus } from './session-accounts.js';
+import {
+  fetchGrantState,
+  SessionAccounts,
+  type GrantStatus,
+} from './session-accounts.js';
 import { toChainQuantums, type SessionOrder } from './session-auth.js';
 import { SessionConnector, type Session } from './session-connector.js';
 import {
@@ -358,7 +362,11 @@ export class BuilderApp {
     );
     sessions.sort((a, b) => b.grant.issuedAt - a.grant.issuedAt);
     for (const session of sessions) {
-      const state = await this.grantState(session.grantId);
+      const state = await fetchGrantState(
+        this.transport,
+        this.apiUrl,
+        session.grantId,
+      );
       if (state === 'revoked' || state === 'expired') {
         await this.connector.forget(session);
         continue;
@@ -366,30 +374,6 @@ export class BuilderApp {
       return this.sessionFor(session, options.onDropped);
     }
     return undefined;
-  }
-
-  /**
-   * `GET /v2/sessions/{grant_id}/status`, which needs no token. `undefined`
-   * when the state cannot be read.
-   */
-  private async grantState(grantId: string): Promise<string | undefined> {
-    let response;
-    try {
-      response = await this.transport({
-        method: 'GET',
-        url: `${this.apiUrl}/v2/sessions/${encodeURIComponent(grantId)}/status`,
-        headers: {},
-      });
-    } catch {
-      return undefined;
-    }
-    if (response.status === 404) {
-      const error = (response.body as { error?: unknown } | null)?.error;
-      return error === 'NOT_FOUND' ? 'revoked' : undefined;
-    }
-    if (response.status < 200 || response.status >= 300) return undefined;
-    const state = (response.body as { state?: unknown } | null)?.state;
-    return typeof state === 'string' ? state : undefined;
   }
 
   private now(): number {

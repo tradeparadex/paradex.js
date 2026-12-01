@@ -176,11 +176,13 @@ export function describeApiError(error: unknown): ApiErrorDescription {
     };
   }
   // `fetch` rejects with a TypeError when the request never got an answer:
-  // "fetch failed" (Node), "Failed to fetch" (Chrome), "NetworkError …"
-  // (Firefox), "Load failed" (Safari).
+  // "fetch failed" (Node), "Failed to fetch" (Chrome), "NetworkError when
+  // attempting to fetch resource." (Firefox), "Load failed" (Safari).
   if (
     error instanceof TypeError &&
-    /fetch|network|load failed/i.test(error.message)
+    /^(fetch failed|Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/.test(
+      error.message,
+    )
   ) {
     return {
       code: 'NETWORK_ERROR',

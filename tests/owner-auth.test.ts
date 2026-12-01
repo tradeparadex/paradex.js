@@ -180,6 +180,29 @@ test('a login in flight during logout is not cached', async () => {
   expect(posts(transport)).toBe(2);
 });
 
+test('an old login settling after logout does not unshare a newer one', async () => {
+  const gates: Array<() => void> = [];
+  const { auth, transport } = setup(async () => {
+    await new Promise<void>((resolve) => gates.push(resolve));
+    return { status: 200, body: { jwt_token: jwtFor(MAIN, NOW + 300) } };
+  });
+  const settle = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  const old = auth.login(MAIN);
+  await settle();
+  auth.logout();
+  const fresh = auth.login(MAIN);
+  await settle();
+  gates.shift()?.(); // the old login settles
+  await old;
+  const third = auth.login(MAIN); // must share the fresh login
+  await settle();
+  gates.shift()?.();
+  await Promise.all([fresh, third]);
+  expect(posts(transport)).toBe(2);
+});
+
 describe('OwnerAuth.onboard', () => {
   test('sends SIWE "Paradex Onboarding", the public key and referral fields', async () => {
     const { auth, key, transport } = setup(() => ({ status: 200, body: '' }));

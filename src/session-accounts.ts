@@ -93,6 +93,39 @@ export interface RevokeOptions {
 
 export type SubscriptionHandler = (data: unknown) => void;
 
+/**
+ * A grant's state from `GET /v2/sessions/{grant_id}/status`, which needs no
+ * token, so it still answers once the session's tokens are refused. A 404
+ * with `NOT_FOUND` means the grant is gone (`revoked`); `undefined` means
+ * the state could not be read (an unrouted 404, a 5xx, no network).
+ */
+export async function fetchGrantState(
+  transport: HttpTransport,
+  apiUrl: string,
+  grantId: string,
+): Promise<GrantState | undefined> {
+  let response;
+  try {
+    response = await transport({
+      method: 'GET',
+      url: `${apiUrl}${SESSIONS_PATH}/${encodeURIComponent(grantId)}/status`,
+      headers: {},
+    });
+  } catch {
+    return undefined;
+  }
+  let state: unknown;
+  if (response.status === 404) {
+    const error = (response.body as { error?: unknown } | null)?.error;
+    if (error === 'NOT_FOUND') state = 'revoked';
+  } else if (response.status >= 200 && response.status < 300) {
+    state = (response.body as Partial<GrantStatus> | null)?.state;
+  }
+  return state === 'active' || state === 'revoked' || state === 'expired'
+    ? state
+    : undefined;
+}
+
 interface CachedToken {
   readonly token: string;
   readonly mintedAt: number;
@@ -442,23 +475,11 @@ export class SessionAccounts {
    * grant is gone; any other 404 (e.g. an unrouted path) is transient.
    */
   private async checkGrantState(): Promise<GrantState | undefined> {
-    let response;
-    try {
-      response = await this.transport({
-        method: 'GET',
-        url: `${this.apiUrl}${this.grantPath()}/status`,
-        headers: {},
-      });
-    } catch {
-      return undefined;
-    }
-    let state: unknown;
-    if (response.status === 404) {
-      const error = (response.body as { error?: unknown } | null)?.error;
-      if (error === 'NOT_FOUND') state = 'revoked';
-    } else if (response.status >= 200 && response.status < 300) {
-      state = (response.body as Partial<GrantStatus> | null)?.state;
-    }
+    const state = await fetchGrantState(
+      this.transport,
+      this.apiUrl,
+      this.params.session.grantId,
+    );
     if (state === 'revoked') {
       this.drop(new SessionGrantError('GRANT_REVOKED', 'session revoked'));
     } else if (state === 'expired') {
@@ -466,9 +487,7 @@ export class SessionAccounts {
     }
     // Anything else is transient: callers fail this attempt, and sockets
     // retry with backoff.
-    return state === 'active' || state === 'revoked' || state === 'expired'
-      ? state
-      : undefined;
+    return state;
   }
 
   private grantPath(): string {
