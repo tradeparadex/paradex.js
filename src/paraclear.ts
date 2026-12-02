@@ -270,7 +270,7 @@ export async function getReceivableAmount(
   };
 }
 
-interface WithdrawParams {
+export interface WithdrawParams {
   readonly config: ParadexConfig;
   /**
    * Account to withdraw from.
@@ -321,6 +321,26 @@ interface TransactionResult {
 export async function withdraw(
   params: WithdrawParams,
 ): Promise<TransactionResult> {
+  const txnInvocation = buildWithdrawCalls(params);
+
+  // Estimate fees to get proper resource bounds
+  const fees = await params.account.estimateInvokeFee(txnInvocation);
+
+  // Use the resource bounds from fee estimation
+  const result = await params.account.execute(txnInvocation, {
+    resourceBounds: fees.resourceBounds,
+  });
+
+  return { hash: result.transaction_hash as Hex };
+}
+
+/**
+ * The calls a withdrawal signs: `paraclear.withdraw` of `amount`, then the
+ * bridge call(s), in one atomic batch.
+ */
+export function buildWithdrawCalls(
+  params: Pick<WithdrawParams, 'config' | 'token' | 'amount' | 'bridgeCall'>,
+): Starknet.Call[] {
   const token = params.config.bridgedTokens[params.token];
 
   if (token == null) {
@@ -332,7 +352,7 @@ export async function withdraw(
     params.config.paraclearDecimals,
   );
 
-  const txnInvocation = [
+  return [
     {
       contractAddress: params.config.paraclearAddress,
       entrypoint: 'withdraw',
@@ -342,16 +362,6 @@ export async function withdraw(
       ? params.bridgeCall
       : [params.bridgeCall]),
   ];
-
-  // Estimate fees to get proper resource bounds
-  const fees = await params.account.estimateInvokeFee(txnInvocation);
-
-  // Use the resource bounds from fee estimation
-  const result = await params.account.execute(txnInvocation, {
-    resourceBounds: fees.resourceBounds,
-  });
-
-  return { hash: result.transaction_hash as Hex };
 }
 
 function fromChainSize(size: BigNumber, decimals: number): BigNumber {

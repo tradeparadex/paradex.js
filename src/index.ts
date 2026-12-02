@@ -2,6 +2,8 @@ import * as _Account from './account.js';
 import * as _Client from './client.js';
 import * as _Config from './config.js';
 import * as _Signer from './ethereum-signer.js';
+import * as _EvmOwnerClient from './evm-owner-client.js';
+import * as _EvmOwnerSigner from './evm-owner-signer.js';
 import * as _SessionKey from './session-key.js';
 import * as _SessionOwnerSigner from './session-owner-signer.js';
 import * as _SessionTypedData from './session-typed-data.js';
@@ -13,6 +15,13 @@ export const Client = {
   fromStarknetAccount: async (
     params: _Client.CreateClientFromStarknetAccountParams,
   ) => await _Client.ParadexClient.createFromStarknetAccount(params),
+  /**
+   * Client for an EVM-owned (EIP-191) account: every transaction is signed
+   * by the owner wallet. No Stark key is derived.
+   */
+  fromEvmOwner: async (
+    params: _EvmOwnerClient.CreateClientFromEvmOwnerParams,
+  ) => await _EvmOwnerClient.EvmOwnerClient.create(params),
 };
 
 export const Config = {
@@ -25,6 +34,17 @@ export const Onboarding = {
 
 export const Signer = {
   fromEthers: _Signer.ethersSignerAdapter,
+};
+
+/** Owner signers for EVM-owned (EIP-191) accounts, for `Client.fromEvmOwner`. */
+export const EvmOwnerSigner = {
+  fromEthers: _EvmOwnerSigner.evmOwnerSignerFromEthers,
+  fromViem: _EvmOwnerSigner.evmOwnerSignerFromViem,
+  fromEip1193: _EvmOwnerSigner.evmOwnerSignerFromEip1193,
+};
+
+export const Bridge = {
+  starkgateWithdrawCall: _EvmOwnerClient.starkgateWithdrawCall,
 };
 
 /**
@@ -116,6 +136,17 @@ export type {
   WithdrawResult,
 } from './client.js';
 export type { ParadexConfig } from './config.js';
+export type {
+  CreateClientFromEvmOwnerParams,
+  EvmOwnerClient,
+  StarkgateWithdrawCallParams,
+} from './evm-owner-client.js';
+export type {
+  EvmOwnerSigner as EvmOwnerSignerInterface,
+  EvmOwnerSignerFromEip1193Params,
+  EvmOwnerSignerFromViemParams,
+  ViemMessageSigner,
+} from './evm-owner-signer.js';
 export type { EthereumSigner } from './ethereum-signer.js';
 export type {
   DeterminismGuardErrorCode,
