@@ -177,8 +177,8 @@ export function txHashBytes(txHash: Starknet.BigNumberish): Uint8Array {
  * `[1, Eip191 = 3, eth_address, r.low, r.high, s.low, s.high, y_parity]`
  * (one owner signature, no guardian).
  *
- * Throws unless the signature recovers to `ownerAddress` over the EIP-191
- * hash of `txHash`.
+ * A high-s signature is converted to its low-s form. Throws unless the
+ * signature recovers to `ownerAddress` over the EIP-191 hash of `txHash`.
  */
 export function formatEip191Signature(
   ownerAddress: string,
@@ -192,11 +192,18 @@ export function formatEip191Signature(
     );
   }
   const r = BigInt(`0x${sig.slice(0, 64)}`);
-  const s = BigInt(`0x${sig.slice(64, 128)}`);
+  let s = BigInt(`0x${sig.slice(64, 128)}`);
   const v = parseInt(sig.slice(128, 130), 16);
-  const yParity = v >= 27 ? v - 27 : v;
+  let yParity = v >= 27 ? v - 27 : v;
   if (yParity !== 0 && yParity !== 1) {
     throw new Error(`Owner signature has an invalid v: ${v}`);
+  }
+  // The account accepts only low-s. A high-s signature is the same signature
+  // as (n - s) with the other parity, so convert it rather than fail on chain.
+  const n = secp256k1.CURVE.n;
+  if (s > n / 2n) {
+    s = n - s;
+    yParity ^= 1;
   }
 
   const recovered = recoverEip191Address(txHashBytes(txHash), r, s, yParity);

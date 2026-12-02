@@ -76,6 +76,20 @@ describe('formatEip191Signature', () => {
     );
   });
 
+  test('converts a high-s signature to its low-s form', async () => {
+    const sig = await wallet.signMessage(txHashBytes(TX_HASH));
+    const { r, s, v } = signatureParts(sig);
+    const n = BigInt(
+      '0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141',
+    );
+    const highS = `0x${r.toString(16).padStart(64, '0')}${(n - s)
+      .toString(16)
+      .padStart(64, '0')}${(v === 0 ? 28 : 27).toString(16)}`;
+    expect(formatEip191Signature(wallet.address, TX_HASH, highS)).toEqual(
+      formatEip191Signature(wallet.address, TX_HASH, sig),
+    );
+  });
+
   test('refuses a signature over the hex text instead of the bytes', async () => {
     const paddedHex = `0x${TX_HASH.slice(2).padStart(64, '0')}`;
     const sig = await wallet.signMessage(paddedHex);

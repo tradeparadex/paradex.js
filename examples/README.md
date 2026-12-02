@@ -72,6 +72,20 @@ Full withdrawal example for browser environments using MetaMask or other Web3 wa
 - Same withdrawal flow as Node.js example
 - Handling `window.ethereum` provider
 
+### 3. Builder Codes
+
+#### `builder-app/node.ts` - The whole builder flow (Node.js, testnet)
+
+```bash
+PRIVATE_KEY=0x... BUILDER_ACCOUNT=0x... yarn example:builder
+```
+
+Connects, opens the wallet's account and a session approving the builder, rests and cancels an order carrying the builder fee, reads fills, lists approvals, reads builder stats and the leaderboard, and withdraws `WITHDRAW_USDC` when it is set.
+
+#### `builder-app/browser.ts` - Browser snippets
+
+Connecting an injected wallet or a Privy embedded wallet, restoring a session after a reload, placing an order and a settings page for approvals.
+
 ## Running Examples
 
 ### Prerequisites

@@ -12,7 +12,8 @@
     "lint": "prettier --check . && eslint .",
     "format": "prettier --write .",
     "test": "jest",
-    "example:withdrawal": "tsx examples/withdrawal-node.ts"
+    "example:withdrawal": "tsx examples/withdrawal-node.ts",
+    "example:builder": "tsx examples/builder-app/node.ts"
   },
   "lint-staged": {
     "**/*": "prettier --write --ignore-unknown"
