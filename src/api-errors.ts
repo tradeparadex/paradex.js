@@ -136,6 +136,33 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   },
 };
 
+/** Codes of the errors `BuilderApp` raises itself, before any request. */
+export type BuilderAppErrorCode =
+  | 'STARK_OWNED_ACCOUNT'
+  | 'OWNER_LOGIN_NEEDS_PARADEX_APP';
+
+const BUILDER_APP_HELP: Record<BuilderAppErrorCode, string> = {
+  STARK_OWNED_ACCOUNT:
+    "This wallet's Paradex account can't trade through builder apps yet; the user can keep using it in the Paradex app.",
+  OWNER_LOGIN_NEEDS_PARADEX_APP:
+    'Listing and revoking builder approvals with an injected wallet needs the Paradex app: link the user to Paradex settings, Builder approvals.',
+};
+
+/**
+ * An error `BuilderApp` raises itself, with a stable code for
+ * {@link describeApiError}.
+ *
+ * @experimental
+ */
+export class BuilderAppError extends Error {
+  readonly code: BuilderAppErrorCode;
+  constructor(code: BuilderAppErrorCode, message: string) {
+    super(message);
+    this.name = 'BuilderAppError';
+    this.code = code;
+  }
+}
+
 /** Whether `error` is a Paradex API error with `code`. */
 export function isApiErrorCode(
   error: unknown,
@@ -152,6 +179,14 @@ export function describeApiError(error: unknown): ApiErrorDescription {
       status: undefined,
       retryable: true,
       hint: 'The user rejected the wallet prompt.',
+    };
+  }
+  if (error instanceof BuilderAppError) {
+    return {
+      code: error.code,
+      status: undefined,
+      retryable: false,
+      hint: BUILDER_APP_HELP[error.code],
     };
   }
   if (error instanceof SessionGrantError) {

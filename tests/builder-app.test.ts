@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 
+import { BuilderAppError, describeApiError } from '../src/api-errors';
 import {
   BuilderApp,
   estimateBuilderFee,
@@ -236,10 +237,16 @@ describe('BuilderApp.connect', () => {
     await expect(setup({ builder })).rejects.toThrow(error);
   });
 
-  test('refuses a Stark-owned account', async () => {
-    await expect(setup({ server: { signerType: 'starknet' } })).rejects.toThrow(
-      /Stark-owned/,
-    );
+  test('refuses a Stark-owned account with a coded error', async () => {
+    const error: unknown = await setup({
+      server: { signerType: 'starknet' },
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BuilderAppError);
+    expect(describeApiError(error)).toMatchObject({
+      code: 'STARK_OWNED_ACCOUNT',
+      retryable: false,
+      hint: expect.stringMatching(/Paradex app/),
+    });
   });
 });
 
@@ -423,6 +430,31 @@ describe('approvals', () => {
       'base64',
     ).toString();
     expect(siwe.startsWith('app.testnet.paradex.trade wants you')).toBe(true);
+  });
+
+  test('an injected wallet is sent to the Paradex app unless the builder opts in', async () => {
+    const key = ethers.Wallet.createRandom();
+    const injected: ParadexWallet = {
+      ...walletFromEthers({ signer: key, chainId: 11155111 }),
+      kind: 'injected',
+    };
+    const { app, requests } = await setup({ wallet: injected });
+    expect(app.canManageApprovals).toBe(false);
+    expect(app.approvalsSettingsUrl).toBe(
+      'https://app.testnet.paradex.trade/settings/builder-approvals',
+    );
+    const error: unknown = await app.listApprovals().catch((e: unknown) => e);
+    expect(describeApiError(error).code).toBe('OWNER_LOGIN_NEEDS_PARADEX_APP');
+    await expect(app.revokeApproval()).rejects.toBeInstanceOf(BuilderAppError);
+    expect(requests('POST', '/v2/auth')).toHaveLength(0);
+
+    const optedIn = await setup({
+      wallet: injected,
+      allowCrossSiteOwnerLogin: true,
+    });
+    expect(optedIn.app.canManageApprovals).toBe(true);
+    await optedIn.app.listApprovals();
+    expect(optedIn.requests('POST', '/v2/auth')).toHaveLength(1);
   });
 
   test('turns a missing approval in the response into INVALID_RESPONSE', async () => {

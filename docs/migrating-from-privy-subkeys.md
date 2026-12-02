@@ -92,10 +92,16 @@ same flow asks the user to sign a subkey registration.
   it with no domain warning (behind its usual confirmation, unless the app
   turned that off). An
   injected wallet such as MetaMask warns that the message is for another
-  site than yours. For those users, link to the Paradex app's settings page
-  (Builder approvals) instead: it lists and revokes approvals with no
-  warning. Nothing else in the flow needs this login, and the two calls keep
-  their signatures if the SDK later moves them to the session's token.
+  site than yours, so with an injected wallet the two calls throw
+  `OWNER_LOGIN_NEEDS_PARADEX_APP`. Check `app.canManageApprovals` and link
+  those users to `app.approvalsSettingsUrl` (Paradex settings, Builder
+  approvals), which lists and revokes approvals with no warning. Nothing
+  else in the flow needs this login, and the two calls keep their
+  signatures if the SDK later moves them to the session's token.
+- **Classic accounts.** A wallet whose Paradex account is Stark-owned
+  (opened before one-signature login) can't use a builder app:
+  `BuilderApp.connect` throws `STARK_OWNED_ACCOUNT`. Those users keep
+  trading in the Paradex app.
 - **One builder per session.** A session's orders may name only its own
   grant's builder.
 - **Referral codes** are not sent with a grant that names a builder. Call

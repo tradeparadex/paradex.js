@@ -5,7 +5,10 @@
  */
 import * as Paradex from '../../src/index.js';
 
-declare const window: { ethereum?: Paradex.Eip1193Provider };
+declare const window: {
+  ethereum?: Paradex.Eip1193Provider;
+  open: (url: string, target: string, features: string) => unknown;
+};
 
 const BUILDER = {
   account: '0x<your builder account>',
@@ -76,8 +79,16 @@ export async function buy(
   });
 }
 
-/** The settings page: list approvals and let the user revoke the app's. */
+/**
+ * The settings page: list approvals and let the user revoke the app's. An
+ * injected wallet would warn that the owner login is for another site, so
+ * those users go to the Paradex app's settings page instead.
+ */
 export async function settings(app: Paradex.BuilderApp): Promise<void> {
+  if (!app.canManageApprovals) {
+    window.open(app.approvalsSettingsUrl, '_blank', 'noopener');
+    return;
+  }
   const approvals = await app.listApprovals({ includeInactive: true });
   console.log(approvals.map((a) => `${a.builder.account} ${a.status}`));
   await app.revokeApproval();

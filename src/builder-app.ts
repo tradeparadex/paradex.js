@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 import type * as Starknet from 'starknet';
 
+import { BuilderAppError } from './api-errors.js';
 import {
   BuilderCodesClient,
   type BuilderApprovalRecord,
@@ -98,6 +99,16 @@ export interface BuilderAppParams {
   readonly webSocketFactory?: WebSocketFactory;
   /** Defaults to {@link SIWE_DOMAINS}. */
   readonly siweDomain?: string;
+  /**
+   * Lets {@link BuilderApp.listApprovals} and
+   * {@link BuilderApp.revokeApproval} run with an injected wallet. Off by
+   * default: they need a Sign-In with Ethereum message naming the Paradex
+   * app, which MetaMask and other injected wallets flag as another site.
+   * Teaching users to click through that warning helps phishing pages, so
+   * link them to Paradex settings instead. Privy and local wallets are not
+   * affected.
+   */
+  readonly allowCrossSiteOwnerLogin?: boolean;
   /** Seconds since the epoch. */
   readonly now?: () => number;
 }
@@ -447,10 +458,7 @@ export class BuilderApp {
   async listApprovals(
     options: { readonly includeInactive?: boolean } = {},
   ): Promise<BuilderApprovalRecord[]> {
-    return await this.codes.listApprovals(
-      await this.ownerAuth.login(this.accountState.address),
-      options,
-    );
+    return await this.codes.listApprovals(await this.ownerLogin(), options);
   }
 
   /**
@@ -460,9 +468,40 @@ export class BuilderApp {
    */
   async revokeApproval(builderAccount?: string): Promise<void> {
     await this.codes.revokeApproval(
-      await this.ownerAuth.login(this.accountState.address),
+      await this.ownerLogin(),
       builderAccount ?? this.builder.account,
     );
+  }
+
+  /**
+   * The Paradex app's Builder approvals settings page for this
+   * environment, where the user lists and revokes approvals with no
+   * cross-site warning.
+   */
+  get approvalsSettingsUrl(): string {
+    return `https://${SIWE_DOMAINS[this.params.environment]}/settings/builder-approvals`;
+  }
+
+  /**
+   * Whether {@link listApprovals} and {@link revokeApproval} work here
+   * without sending the user to the Paradex app: false for an injected
+   * wallet unless `allowCrossSiteOwnerLogin` is set.
+   */
+  get canManageApprovals(): boolean {
+    return (
+      this.params.wallet.kind !== 'injected' ||
+      this.params.allowCrossSiteOwnerLogin === true
+    );
+  }
+
+  private async ownerLogin(): Promise<string> {
+    if (!this.canManageApprovals) {
+      throw new BuilderAppError(
+        'OWNER_LOGIN_NEEDS_PARADEX_APP',
+        `Listing and revoking approvals with an injected wallet signs in to the Paradex app, which the wallet flags as another site. Link the user to ${this.approvalsSettingsUrl}, or set allowCrossSiteOwnerLogin.`,
+      );
+    }
+    return await this.ownerAuth.login(this.accountState.address);
   }
 
   /**
@@ -715,8 +754,9 @@ async function lookupAccount(
     });
   }
   if (body.account_signer_type !== 'eip191') {
-    throw new Error(
-      "The wallet's Paradex account is Stark-owned; Builder Codes needs an EVM-owned account",
+    throw new BuilderAppError(
+      'STARK_OWNED_ACCOUNT',
+      "The wallet's Paradex account is Stark-owned; builder apps need an EVM-owned account",
     );
   }
   return { address: canonicalFelt(body.address), exists: body.exists };

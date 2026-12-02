@@ -148,7 +148,12 @@ export type {
   WalletFromEthersParams,
   WalletFromPrivyParams,
 } from './wallet.js';
-export type { ApiErrorDescription, BuilderCancelReason } from './api-errors.js';
+export { BuilderAppError } from './api-errors.js';
+export type {
+  ApiErrorDescription,
+  BuilderAppErrorCode,
+  BuilderCancelReason,
+} from './api-errors.js';
 export type {
   AccountInfo,
   Fill,
