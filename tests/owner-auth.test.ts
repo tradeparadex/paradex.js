@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 
+import * as Paradex from '../src/index';
 import { OwnerAuth } from '../src/owner-auth';
 import type { HttpRequest, HttpResponse } from '../src/session-transport';
 import { walletFromEthers, type ParadexWallet } from '../src/wallet';
@@ -72,6 +73,10 @@ function siwe(req: HttpRequest): string {
     'base64',
   ).toString();
 }
+
+test('is not part of the public API', () => {
+  expect(Paradex).not.toHaveProperty('OwnerAuth');
+});
 
 describe('OwnerAuth.login', () => {
   test('signs SIWE "Paradex Auth" and caches the token until near expiry', async () => {

@@ -139,8 +139,7 @@ export type {
   EstimateBuilderFeeParams,
   OpenBuilderSessionOptions,
 } from './builder-app.js';
-export { OwnerAuth } from './owner-auth.js';
-export type { OnboardOptions, OwnerAuthParams } from './owner-auth.js';
+export type { OnboardOptions } from './owner-auth.js';
 export { WalletRejectedError } from './wallet.js';
 export type {
   ParadexWallet,
