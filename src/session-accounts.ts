@@ -1,6 +1,15 @@
 import BigNumber from 'bignumber.js';
 
 import {
+  binaryFrame,
+  channelDelivers,
+  channelsOverlap,
+  decodeSbe,
+  isSbeFrame,
+  withSbeParams,
+  type SbeMessage,
+} from './sbe.js';
+import {
   buildAuthTypedData,
   buildOrderTypedData,
   jwtExpiry,
@@ -74,6 +83,11 @@ export interface SessionAccountsParams {
    * `restore()` keeps returning the ended session until it expires.
    */
   readonly onDropped?: (reason: SessionGrantError) => void;
+  /**
+   * Called when a websocket message can't be read, once for each kind on a
+   * connection. Defaults to `console.error`.
+   */
+  readonly onMessageError?: (error: Error) => void;
 }
 
 export interface SessionRequest {
@@ -242,7 +256,7 @@ export class SessionAccounts {
     this.accounts = grantAccounts(grant);
     this.transport = params.transport ?? fetchTransport;
     this.apiUrl = params.apiUrl ?? defaultApiUrl(grant.environment);
-    this.wsUrl = params.wsUrl ?? defaultWsUrl(grant.environment);
+    this.wsUrl = withSbeParams(params.wsUrl ?? defaultWsUrl(grant.environment));
     this.webSocketFactory = params.webSocketFactory ?? defaultWebSocketFactory;
     this.refreshMargin = params.refreshMarginSeconds ?? 60;
     this.scheduleExpiry();
@@ -404,6 +418,11 @@ export class SessionAccounts {
    * Subscribes to a channel on `account`'s socket, opening and authenticating
    * it if needed. Returns an unsubscribe function; the socket closes once its
    * last subscription is gone.
+   *
+   * Handlers get the objects the JSON feed sends. Some fields are not in the
+   * binary messages the server sends, such as a fill's builder fee: read
+   * those from the REST API. Two channels that share a market, such as
+   * `orders.ALL` and `orders.BTC-USD-PERP`, can't be open together.
    */
   async subscribe(
     account: string,
@@ -427,7 +446,15 @@ export class SessionAccounts {
 
   /** @internal */
   createWebSocket(): WebSocketLike {
-    return this.webSocketFactory(this.wsUrl);
+    const ws = this.webSocketFactory(this.wsUrl);
+    ws.binaryType = 'arraybuffer';
+    return ws;
+  }
+
+  /** @internal A websocket message that could not be read. */
+  messageError(error: Error): void {
+    if (this.params.onMessageError != null) this.params.onMessageError(error);
+    else console.error(`Paradex websocket: ${error.message}`);
   }
 
   /** @internal */
@@ -721,6 +748,7 @@ class AccountSocket {
   /** Subscriptions sent on the current connection, settled or pending. */
   private readonly subscribed = new Map<string, Promise<void>>();
   private readonly pending = new Map<number, PendingCall>();
+  private readonly reported = new Set<string>();
   private nextId = 1;
   private reconnectAttempts = 0;
   private reconnectTimer: Timer | undefined;
@@ -740,6 +768,16 @@ class AccountSocket {
   ): Promise<() => void> {
     let set = this.handlers.get(channel);
     if (set == null) {
+      // Binary messages don't name their channel, and the server sends one
+      // per subscription.
+      const other = [...this.handlers.keys()].find((c) =>
+        channelsOverlap(c, channel),
+      );
+      if (other != null) {
+        throw new Error(
+          `Cannot subscribe to ${channel} together with ${other}: their messages can't be told apart. Unsubscribe from ${other} first.`,
+        );
+      }
       set = new Set();
       this.handlers.set(channel, set);
     }
@@ -901,10 +939,22 @@ class AccountSocket {
   }
 
   private onMessage(data: unknown): void {
+    const bytes = binaryFrame(data);
+    if (bytes != null && isSbeFrame(bytes)) {
+      this.onBinaryMessage(bytes);
+      return;
+    }
     let message: RpcMessage;
     try {
-      message = JSON.parse(String(data)) as RpcMessage;
+      message = JSON.parse(
+        bytes != null ? new TextDecoder().decode(bytes) : String(data),
+      ) as RpcMessage;
     } catch {
+      this.reportUnreadable(
+        typeof data === 'string' || bytes != null
+          ? 'message is not JSON'
+          : 'message is neither text nor an ArrayBuffer; the webSocketFactory must honour binaryType',
+      );
       return;
     }
     if (typeof message.id === 'number' && this.pending.has(message.id)) {
@@ -926,6 +976,30 @@ class AccountSocket {
         handler(message.params?.data);
       }
     }
+  }
+
+  private onBinaryMessage(bytes: Uint8Array): void {
+    let message: SbeMessage | undefined;
+    try {
+      message = decodeSbe(bytes);
+    } catch (error) {
+      this.reportUnreadable(
+        error instanceof Error ? error.message : String(error),
+      );
+      return;
+    }
+    if (message == null) return;
+    for (const [channel, handlers] of this.handlers) {
+      if (!channelDelivers(channel, message)) continue;
+      for (const handler of handlers) handler(message.data);
+    }
+  }
+
+  /** Reports each kind of unreadable message once, not once a message. */
+  private reportUnreadable(reason: string): void {
+    if (this.reported.has(reason)) return;
+    this.reported.add(reason);
+    this.owner.messageError(new Error(reason));
   }
 
   private onClose(ws: WebSocketLike): void {

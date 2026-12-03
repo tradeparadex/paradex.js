@@ -14,6 +14,7 @@ import {
   type SessionGrant,
 } from '../src/session-typed-data';
 
+import sbeFrames from './fixtures/sbe-frames.json';
 import {
   authResponder,
   LIMITS,
@@ -93,6 +94,8 @@ function setup(
     readonly route?: Route;
     readonly jwtTtl?: number;
     readonly rpcTimeoutMs?: number;
+    readonly wsUrl?: string;
+    readonly onMessageError?: (error: Error) => void;
   } = {},
 ): Harness {
   const auth = authResponder(key, options.jwtTtl);
@@ -129,6 +132,8 @@ function setup(
     transport,
     webSocketFactory: (url) => socketFactory(url),
     rpcTimeoutMs: options.rpcTimeoutMs,
+    wsUrl: options.wsUrl,
+    onMessageError: options.onMessageError,
     now: nowSeconds,
     onDropped,
   });
@@ -919,6 +924,112 @@ describe('revocation', () => {
   });
 });
 
+describe('binary messages', () => {
+  const frame = (name: string): Buffer => {
+    const found = sbeFrames.find((f) => f.name === name);
+    return Buffer.from(found?.hex ?? '', 'hex');
+  };
+
+  test('asks for them and hands them to the channel they belong to', async () => {
+    const { accounts } = setup();
+    const onOrders = jest.fn();
+    const onFills = jest.fn();
+    const onOther = jest.fn();
+    await accounts.subscribe(MAIN, 'orders.ALL', onOrders);
+    await accounts.subscribe(MAIN, 'fills.BTC-USD-PERP', onFills);
+    await accounts.subscribe(MAIN, 'fills.ETH-USD-PERP', onOther);
+    const ws = MockSocket.instances[0];
+    expect(ws?.url).toBe(
+      'wss://ws.api.testnet.paradex.trade/v1?sbeSchemaId=1&sbeSchemaVersion=3',
+    );
+    expect(ws?.binaryType).toBe('arraybuffer');
+    const order = frame('order');
+    ws?.receiveBinary(
+      order.buffer.slice(order.byteOffset, order.byteOffset + order.byteLength),
+    );
+    ws?.receiveBinary(frame('fill'));
+    expect(onOrders).toHaveBeenCalledTimes(1);
+    expect(onOrders.mock.calls[0]?.[0]).toMatchObject({
+      id: 'o-1',
+      status: 'OPEN',
+    });
+    expect(onFills).toHaveBeenCalledTimes(1);
+    expect(onFills.mock.calls[0]?.[0]).toMatchObject({
+      id: 'f-1',
+      price: '48448.76',
+    });
+    expect(onOther).not.toHaveBeenCalled();
+  });
+
+  test('keeps a wsUrl that already asks for a version', async () => {
+    const wsUrl = 'wss://h/v1?sbeSchemaId=1&sbeSchemaVersion=2';
+    const { accounts } = setup({ wsUrl });
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    expect(MockSocket.instances[0]?.url).toBe(wsUrl);
+  });
+
+  test('refuses channels it could not tell apart', async () => {
+    const { accounts } = setup();
+    const off = await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
+    await expect(
+      accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', jest.fn()),
+    ).rejects.toThrow(/orders.BTC-USD-PERP together with orders.ALL/);
+    // The same channel twice, and another account's, are fine.
+    const second = await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
+    await accounts.subscribe(SUB, 'orders.BTC-USD-PERP', jest.fn());
+    off();
+    second();
+    await accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', jest.fn());
+  });
+
+  test('reads text sent as bytes', async () => {
+    const { accounts } = setup();
+    const handler = jest.fn();
+    await accounts.subscribe(MAIN, 'transfers', handler);
+    MockSocket.instances[0]?.receiveBinary(
+      Buffer.from(
+        JSON.stringify({
+          method: 'subscription',
+          params: { channel: 'transfers', data: { id: 1 } },
+        }),
+      ),
+    );
+    expect(handler).toHaveBeenCalledWith({ id: 1 });
+  });
+
+  test('reports what it cannot read, once for each kind', async () => {
+    const onMessageError = jest.fn();
+    const { accounts } = setup({ onMessageError });
+    const handler = jest.fn();
+    await accounts.subscribe(MAIN, 'orders.ALL', handler);
+    const ws = MockSocket.instances[0];
+    const unknown = new Uint8Array([0, 0, 99, 0, 1, 0, 3, 0]);
+    ws?.receiveBinary(unknown);
+    ws?.receiveBinary(unknown);
+    ws?.receiveBinary(frame('fill').subarray(0, -1));
+    ws?.receiveBinary({ size: 3 });
+    ws?.receive('not json');
+    ws?.receiveBinary(new Uint8Array([0, 0, 40, 0, 1, 0, 3, 0]));
+    expect(onMessageError.mock.calls.map(([e]: [Error]) => e.message)).toEqual([
+      'unknown message type 99',
+      'message is too short',
+      expect.stringMatching(/must honour binaryType/),
+      'message is not JSON',
+    ]);
+    ws?.receiveBinary(frame('order'));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports to the console by default', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
+    MockSocket.instances[0]?.receive('not json');
+    expect(log).toHaveBeenCalledWith('Paradex websocket: message is not JSON');
+    log.mockRestore();
+  });
+});
+
 describe('expiry', () => {
   test('grant expiry drops every account on a timer', async () => {
     const { accounts, onDropped } = setup({
@@ -1008,7 +1119,9 @@ describe('websockets', () => {
     await accounts.subscribe(SUB, 'fills.ALL', subHandler);
     const [mainWs, subWs] = MockSocket.instances;
     expect(MockSocket.instances).toHaveLength(2);
-    expect(mainWs?.url).toBe('wss://ws.api.testnet.paradex.trade/v1');
+    expect(mainWs?.url).toBe(
+      'wss://ws.api.testnet.paradex.trade/v1?sbeSchemaId=1&sbeSchemaVersion=3',
+    );
     expect(mainWs?.methods()).toEqual(['auth', 'subscribe']);
     expect(mainWs?.sent[0]?.params).toEqual({
       bearer: await accounts.getJwt(MAIN),

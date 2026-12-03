@@ -452,6 +452,14 @@ const unsubscribe = await accounts.subscribe('0x...', 'orders.ALL', (data) =>
 );
 ```
 
+Handlers get the objects the JSON feed sends (`orders.*`, `fills.*`, `positions`, `account` and the market channels). The server sends these as binary (SBE) messages, which the SDK asks for and decodes:
+
+- Some fields are not in the binary messages: a fill's `builder`, `builder_fee`, `builder_fee_rate`, `remaining_size` and `leverage`, an order's `builder`, `builder_fee_rate` and `timestamp`, a position's `id`, dates and exit price, an account's withdrawal lock, and a trade's `block_id`. Read them from the REST API, for example `listFills`.
+- A value the messages have no code for reads `UNKNOWN`.
+- Two channels of one kind that share a market, such as `orders.ALL` and `orders.BTC-USD-PERP`, can't be open on one account at once; the second `subscribe` throws.
+- A custom `webSocketFactory` must return a socket that honours `binaryType = 'arraybuffer'`.
+- A message that can't be read goes to `onMessageError`, or `console.error`.
+
 > `/v2/sessions` is experimental; its request and response shapes may change.
 
 ### Builder approvals without a session (experimental)
