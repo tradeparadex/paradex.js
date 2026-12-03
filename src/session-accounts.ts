@@ -330,7 +330,9 @@ export class SessionAccounts {
         side: order.side,
         type: order.type,
         size: order.size,
-        price: order.type === 'MARKET' ? '0' : order.price,
+        // A market order signs price 0, and the server refuses one that
+        // sends a price.
+        ...(order.type === 'MARKET' ? {} : { price: order.price }),
         instruction: order.instruction ?? 'GTC',
         signature: JSON.stringify(signature),
         signature_timestamp: timestamp,

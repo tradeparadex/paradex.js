@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 import * as Starknet from 'starknet';
 
+import { BuilderAppError } from './api-errors.js';
 import { builderAddress } from './session-typed-data.js';
 
 /**
@@ -145,8 +146,26 @@ export function orderBuilder(
  * then `builder` and `builderFeeRate` at 8 decimals. Its distinct type hash
  * keeps either signature from being replayed as the other. An order without
  * a builder keeps the `Order` hash.
+ *
+ * An order that can't be signed, such as one with a size that is not a
+ * decimal, throws a `BuilderAppError` with code `INVALID_ORDER`.
  */
 export function buildOrderTypedData(
+  paradexChain: string,
+  order: SessionOrder,
+  signatureTimestampMs: number,
+): Starknet.TypedData {
+  try {
+    return orderTypedData(paradexChain, order, signatureTimestampMs);
+  } catch (error) {
+    throw new BuilderAppError(
+      'INVALID_ORDER',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+function orderTypedData(
   paradexChain: string,
   order: SessionOrder,
   signatureTimestampMs: number,

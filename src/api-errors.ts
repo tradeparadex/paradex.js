@@ -24,6 +24,8 @@ export interface ApiErrorDescription {
 interface Help {
   readonly retryable: boolean;
   readonly hint: string;
+  /** Append the server's own reason, which names what is wrong. */
+  readonly detail?: true;
 }
 
 const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
@@ -55,9 +57,15 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
     retryable: false,
     hint: 'RFQ is not enabled for this account. The owner enables it in the Paradex app.',
   },
+  INVALID_GRANT: {
+    retryable: false,
+    hint: 'The grant or approval is malformed, or asks for more than Paradex allows, such as a builder maxFeeRate above its limit.',
+    detail: true,
+  },
   INVALID_REQUEST_PARAMETER: {
     retryable: false,
     hint: "A request field is invalid; the error's data names the field.",
+    detail: true,
   },
   VALIDATION_ERROR: {
     retryable: false,
@@ -136,12 +144,17 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   },
 };
 
-/** Codes of the errors `BuilderApp` raises itself, before any request. */
+/** Codes of the errors the SDK raises itself, before any request. */
 export type BuilderAppErrorCode =
   | 'STARK_OWNED_ACCOUNT'
-  | 'OWNER_LOGIN_NEEDS_PARADEX_APP';
+  | 'OWNER_LOGIN_NEEDS_PARADEX_APP'
+  | 'BUILDER_FEE_RATE_OVER_APPROVAL'
+  | 'INVALID_ORDER';
 
-const BUILDER_APP_HELP: Record<BuilderAppErrorCode, string> = {
+/** `INVALID_ORDER` has none: its message is the reason. */
+const BUILDER_APP_HELP: Partial<Record<BuilderAppErrorCode, string>> = {
+  BUILDER_FEE_RATE_OVER_APPROVAL:
+    "The order's builder fee rate is above the rate the user approved.",
   STARK_OWNED_ACCOUNT:
     "This wallet's Paradex account can't trade through builder apps yet; the user can keep using it in the Paradex app.",
   OWNER_LOGIN_NEEDS_PARADEX_APP:
@@ -149,7 +162,7 @@ const BUILDER_APP_HELP: Record<BuilderAppErrorCode, string> = {
 };
 
 /**
- * An error `BuilderApp` raises itself, with a stable code for
+ * An error the SDK raises itself, with a stable code for
  * {@link describeApiError}.
  *
  * @experimental
@@ -171,6 +184,22 @@ export function isApiErrorCode(
   return error instanceof SessionApiError && error.code === code;
 }
 
+/** `hint`, then the fields the server named or else its message. */
+function withReason(hint: string, error: SessionApiError): string {
+  const fields = Object.entries(error.data ?? {}).map(
+    ([field, why]) =>
+      `${field}: ${typeof why === 'string' ? why : JSON.stringify(why)}`,
+  );
+  const message = (error.body as { message?: unknown } | null)?.message;
+  const reason =
+    fields.length > 0
+      ? fields.join('; ')
+      : typeof message === 'string'
+        ? message
+        : '';
+  return reason === '' ? hint : `${hint} Reason: ${reason}`;
+}
+
 /** A code, whether it retries and a hint for any error the SDK throws. */
 export function describeApiError(error: unknown): ApiErrorDescription {
   if (error instanceof WalletRejectedError) {
@@ -186,7 +215,7 @@ export function describeApiError(error: unknown): ApiErrorDescription {
       code: error.code,
       status: undefined,
       retryable: false,
-      hint: BUILDER_APP_HELP[error.code],
+      hint: BUILDER_APP_HELP[error.code] ?? error.message,
     };
   }
   if (error instanceof SessionGrantError) {
@@ -207,7 +236,12 @@ export function describeApiError(error: unknown): ApiErrorDescription {
       code: error.code ?? `HTTP_${status}`,
       status,
       retryable: help?.retryable ?? (status === 429 || status >= 500),
-      hint: help?.hint ?? error.message,
+      hint:
+        help == null
+          ? error.message
+          : help.detail === true
+            ? withReason(help.hint, error)
+            : help.hint,
     };
   }
   // `fetch` rejects with a TypeError when the request never got an answer:

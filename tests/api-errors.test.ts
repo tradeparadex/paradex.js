@@ -1,4 +1,8 @@
-import { describeApiError, isApiErrorCode } from '../src/api-errors';
+import {
+  BuilderAppError,
+  describeApiError,
+  isApiErrorCode,
+} from '../src/api-errors';
 import { SessionApiError } from '../src/session-transport';
 import { SessionGrantError } from '../src/session-typed-data';
 import { WalletRejectedError } from '../src/wallet';
@@ -27,6 +31,47 @@ describe('describeApiError', () => {
       code: 'HTTP_400',
       retryable: false,
       hint: 'bad',
+    });
+  });
+
+  test.each([
+    [
+      'INVALID_REQUEST_PARAMETER',
+      { message: 'm', data: { price: 'must be omitted', size: ['bad'] } },
+      /Reason: price: must be omitted; size: \["bad"\]$/,
+    ],
+    ['INVALID_REQUEST_PARAMETER', { message: 'no body' }, /Reason: no body$/],
+    ['INVALID_REQUEST_PARAMETER', {}, /names the field\.$/],
+    [
+      'INVALID_GRANT',
+      { message: 'invalid builder: maxFeeRate over the cap' },
+      /limit\. Reason: invalid builder: maxFeeRate over the cap$/,
+    ],
+  ])('%s carries the reason', (code, body, hint) => {
+    expect(
+      describeApiError(new SessionApiError(400, { error: code, ...body })).hint,
+    ).toMatch(hint);
+  });
+
+  test('describes the order checks the SDK makes itself', () => {
+    expect(
+      describeApiError(
+        new BuilderAppError('INVALID_ORDER', 'size must be a decimal'),
+      ),
+    ).toEqual({
+      code: 'INVALID_ORDER',
+      status: undefined,
+      retryable: false,
+      hint: 'size must be a decimal',
+    });
+    expect(
+      describeApiError(
+        new BuilderAppError('BUILDER_FEE_RATE_OVER_APPROVAL', 'x'),
+      ),
+    ).toMatchObject({
+      code: 'BUILDER_FEE_RATE_OVER_APPROVAL',
+      status: undefined,
+      hint: expect.stringMatching(/above the rate the user approved/),
     });
   });
 
