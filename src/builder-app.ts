@@ -718,7 +718,8 @@ export class BuilderSession {
    * The builder approval the grant carried stays active until it expires
    * (by default, when the session would have). To end it too, call
    * {@link BuilderApp.revokeApproval}, which also revokes the account's
-   * sessions naming the builder.
+   * sessions naming the builder. With an injected wallet, link to
+   * {@link BuilderApp.approvalsSettingsUrl} instead.
    */
   async revoke(
     options: { readonly cancelOrders?: boolean } = {},

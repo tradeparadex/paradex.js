@@ -176,12 +176,18 @@ export class BuilderAppError extends Error {
   }
 }
 
-/** Whether `error` is a Paradex API error with `code`. */
+/** Whether `error` has `code`, whether the server or the SDK raised it. */
 export function isApiErrorCode(
   error: unknown,
-  code: KnownSessionApiErrorCode | (string & Record<never, never>),
-): error is SessionApiError {
-  return error instanceof SessionApiError && error.code === code;
+  code:
+    | KnownSessionApiErrorCode
+    | BuilderAppErrorCode
+    | (string & Record<never, never>),
+): error is SessionApiError | BuilderAppError {
+  return (
+    (error instanceof SessionApiError || error instanceof BuilderAppError) &&
+    error.code === code
+  );
 }
 
 /** `hint`, then the fields the server named or else its message. */

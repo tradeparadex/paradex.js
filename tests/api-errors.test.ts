@@ -108,5 +108,8 @@ test('isApiErrorCode matches on the code, and the error keeps field data', () =>
   expect(isApiErrorCode(new Error('x'), 'INVALID_REQUEST_PARAMETER')).toBe(
     false,
   );
+  const own = new BuilderAppError('BUILDER_FEE_RATE_OVER_APPROVAL', 'x');
+  expect(isApiErrorCode(own, 'BUILDER_FEE_RATE_OVER_APPROVAL')).toBe(true);
+  expect(isApiErrorCode(own, 'INVALID_ORDER')).toBe(false);
   expect(error.data).toEqual({ builder_fee_rate: 'over the market cap' });
 });
