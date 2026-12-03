@@ -52,7 +52,9 @@ export interface OnboardOptions {
  * accepts. Embedded wallets (Privy) sign it without comment; injected
  * wallets such as MetaMask warn that the domain differs from the page's.
  *
- * @experimental
+ * Not exported from the package: `BuilderApp` is the public way in.
+ *
+ * @internal
  */
 export class OwnerAuth {
   private readonly params: OwnerAuthParams;
