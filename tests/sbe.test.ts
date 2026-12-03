@@ -169,6 +169,7 @@ test('withSbeParams asks for version 3 unless the URL already asks', () => {
   expect(withSbeParams('wss://h/v1?a=b')).toBe(
     'wss://h/v1?a=b&sbeSchemaId=1&sbeSchemaVersion=3',
   );
+  expect(withSbeParams('/ws#f')).toBe('/ws?sbeSchemaId=1&sbeSchemaVersion=3#f');
   const own = 'wss://h/v1?sbeSchemaId=1&sbeSchemaVersion=2';
   expect(withSbeParams(own)).toBe(own);
 });

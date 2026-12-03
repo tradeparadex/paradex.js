@@ -747,6 +747,8 @@ class AccountSocket {
   private readonly handlers = new Map<string, Set<SubscriptionHandler>>();
   /** Subscriptions sent on the current connection, settled or pending. */
   private readonly subscribed = new Map<string, Promise<void>>();
+  /** Unsubscribed channels whose messages may still be on the way. */
+  private readonly closing = new Map<string, Promise<void>>();
   private readonly pending = new Map<number, PendingCall>();
   private readonly reported = new Set<string>();
   private nextId = 1;
@@ -783,6 +785,14 @@ class AccountSocket {
     }
     set.add(handler);
     try {
+      await this.connect();
+      await Promise.all(
+        [...this.closing]
+          .filter(([other]) => channelsOverlap(other, channel))
+          .map(async ([, done]) => {
+            await done;
+          }),
+      );
       await this.connect();
       await this.ensureSubscribed(channel);
     } catch (error) {
@@ -840,7 +850,15 @@ class AccountSocket {
       wasSubscribed &&
       this.ws?.readyState === WS_OPEN
     ) {
-      this.call('unsubscribe', { channel }).catch(() => {});
+      const done: Promise<void> = this.call('unsubscribe', { channel })
+        .then(
+          () => {},
+          () => {},
+        )
+        .then(() => {
+          if (this.closing.get(channel) === done) this.closing.delete(channel);
+        });
+      this.closing.set(channel, done);
     }
   }
 
@@ -868,6 +886,8 @@ class AccountSocket {
     const ws = this.owner.createWebSocket();
     this.ws = ws;
     this.subscribed.clear();
+    this.closing.clear();
+    this.reported.clear();
     this.authedToken = undefined;
     try {
       await new Promise<void>((resolve, reject) => {
@@ -989,10 +1009,19 @@ class AccountSocket {
       return;
     }
     if (message == null) return;
-    for (const [channel, handlers] of this.handlers) {
-      if (!channelDelivers(channel, message)) continue;
-      for (const handler of handlers) handler(message.data);
-    }
+    const { data } = message;
+    // Copied, as a handler may subscribe or unsubscribe.
+    const handlers = [...this.handlers]
+      .filter(
+        ([channel]) =>
+          channelDelivers(channel, message) &&
+          // Not a late message of the channel this one waits on.
+          ![...this.closing.keys()].some((other) =>
+            channelsOverlap(other, channel),
+          ),
+      )
+      .flatMap(([, set]) => [...set]);
+    for (const handler of handlers) handler(data);
   }
 
   /** Reports each kind of unreadable message once, not once a message. */

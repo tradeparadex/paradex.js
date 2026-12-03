@@ -452,11 +452,12 @@ const unsubscribe = await accounts.subscribe('0x...', 'orders.ALL', (data) =>
 );
 ```
 
-Handlers get the objects the JSON feed sends (`orders.*`, `fills.*`, `positions`, `account` and the market channels). The server sends these as binary (SBE) messages, which the SDK asks for and decodes:
+Handlers get objects in the JSON feed's shape (`orders.*`, `fills.*`, `positions`, `account` and the market channels). The server sends most of these as binary (SBE) messages, which the SDK asks for and decodes:
 
-- Some fields are not in the binary messages: a fill's `builder`, `builder_fee`, `builder_fee_rate`, `remaining_size` and `leverage`, an order's `builder`, `builder_fee_rate` and `timestamp`, a position's `id`, dates and exit price, an account's withdrawal lock, and a trade's `block_id`. Read them from the REST API, for example `listFills`.
-- A value the messages have no code for reads `UNKNOWN`.
+- Some fields are not in the binary messages: a fill's `builder`, `builder_fee`, `builder_fee_rate`, `remaining_size` and `leverage`; an order's `builder`, `builder_fee_rate` and `timestamp`; a position's `id`, `created_at`, `closed_at`, `average_exit_price` and `realized_positional_funding_pnl`; an account's `withdrawal_lock`, `withdrawal_lock_rejection` and `resync_pause_until`; a market summary's `rolling_details` and deprecated top-level `delta`; and a trade's `block_id`. Read them from the REST API, for example `listFills`.
+- Some values differ from the JSON feed: one the messages have no code for reads `UNKNOWN`, `flags` is `[]` rather than `null` when there are none, `funding_data` rates are cut to 8 decimal places, a market summary's `total_volume` stops at 92233720368.54775807, and a funding rate comparison's `last_updated_at` is in milliseconds.
 - Two channels of one kind that share a market, such as `orders.ALL` and `orders.BTC-USD-PERP`, can't be open on one account at once; the second `subscribe` throws.
+- The SDK asks for schema version 3. For a server that offers less, pass a `wsUrl` with its own `sbeSchemaId` and `sbeSchemaVersion`.
 - A custom `webSocketFactory` must return a socket that honours `binaryType = 'arraybuffer'`.
 - A message that can't be read goes to `onMessageError`, or `console.error`.
 

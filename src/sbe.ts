@@ -32,11 +32,12 @@ export interface SbeMessage {
 
 /** `url` asking the server for messages this decoder reads. */
 export function withSbeParams(url: string): string {
-  const parsed = new URL(url);
-  if (parsed.searchParams.has('sbeSchemaId')) return url;
-  parsed.searchParams.set('sbeSchemaId', String(SCHEMA_ID));
-  parsed.searchParams.set('sbeSchemaVersion', String(SCHEMA_VERSION));
-  return parsed.toString();
+  if (/[?&]sbeSchemaId=/.test(url)) return url;
+  const [address = '', fragment] = url.split('#');
+  const join = address.includes('?') ? '&' : '?';
+  const params = `sbeSchemaId=${SCHEMA_ID}&sbeSchemaVersion=${SCHEMA_VERSION}`;
+  // A websocket URL has no use for a fragment, but a custom factory may.
+  return `${address}${join}${params}${fragment != null ? `#${fragment}` : ''}`;
 }
 
 /** The bytes of a websocket message, or `undefined` for a text message. */
