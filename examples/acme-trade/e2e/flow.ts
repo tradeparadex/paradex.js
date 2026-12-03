@@ -1,11 +1,28 @@
 /** The whole app on testnet, in Chrome, with a screenshot of each step. */
+import assert from 'node:assert/strict';
 import { ethers } from 'ethers';
 
-import { env, openApp, settled, stop, testWallet } from './harness.ts';
+import {
+  connectTrader,
+  env,
+  ok,
+  openApp,
+  stop,
+  testWallet,
+} from './harness.ts';
 
 const log = (step: string, text: string): void => {
   console.log(`${step}: ${text}`);
 };
+
+const traderKey = env('TRADER_PRIVATE_KEY');
+const buyPrice = env('BUY_LIMIT_PRICE');
+
+/** Ends what a failed run left open: sessions and resting orders. */
+async function cleanUp(): Promise<void> {
+  const app = await connectTrader(traderKey);
+  await app.revokeApproval();
+}
 
 try {
   // 1. A wallet with no account. It is made up on each run, so this stops
@@ -16,65 +33,80 @@ try {
   const fresh = await openApp(testWallet(newKey));
   await fresh.shot('01-welcome');
   await fresh.page.click('#connect');
-  log('new: connect', await settled(fresh.page));
+  log('new: connect', await ok(fresh.page));
   await fresh.shot('02-new-account');
   if (process.env.NEW_WALLET_PRIVATE_KEY) {
     await fresh.page.click('#start');
-    log('new: open account', await settled(fresh.page));
+    log('new: open account', await ok(fresh.page));
     await fresh.shot('03-new-account-opened');
   }
   await fresh.close();
 
   // 2. A funded wallet: approve, trade, read the fill, revoke.
-  const trader = testWallet(env('TRADER_PRIVATE_KEY'));
+  const trader = testWallet(traderKey);
   const { page, shot, close } = await openApp(trader);
   await page.click('#connect');
-  log('connect', await settled(page));
+  log('connect', await ok(page));
   await shot('04-connected');
   await page.click('#start');
-  log('approve', await settled(page));
+  log('approve', await ok(page));
   await shot('05-approved');
 
   await page.selectOption('[name=type]', 'LIMIT');
   await page.fill('[name=price]', '30000');
   await page.click('#order button');
-  log('rest a limit order', await settled(page));
+  log('rest a limit order', await ok(page));
   await shot('06-resting-order');
+  const fillsBefore = await page.locator('#fills tr').count();
   await page.click('#cancel');
-  log('cancel', await settled(page));
+  log('cancel', await ok(page));
 
   // The test book is thin: a limit above the ask fills like a market order.
-  await page.fill('[name=price]', env('BUY_LIMIT_PRICE'));
+  await page.fill('[name=price]', buyPrice);
   await page.click('#order button');
-  log('crossing limit order', await settled(page));
+  log('crossing limit order', await ok(page));
   await page.click('#refresh');
-  await settled(page);
-  log('fills', (await page.locator('#fills').innerText()) || 'none');
+  await ok(page);
+  assert.equal(
+    await page.locator('#fills tr').count(),
+    Math.min(fillsBefore + 1, 10),
+  );
+  const fill = await page.locator('#fills tr').first().innerText();
+  log('fill', fill);
+  assert.match(fill, /^Buy\s+0\.001\s.*5 bps/);
   await shot('07-fill');
 
   await page.reload();
   await page.click('#connect');
-  log('reload', await settled(page));
+  log('reload', await ok(page));
   await shot('08-restored');
+  // The wallet reporting the same account must not reload the page.
+  await page.evaluate(
+    `window.__accountsChanged([${JSON.stringify(trader.address)}])`,
+  );
+  assert.ok(await page.locator('#trade-card').isVisible());
   await page.locator('#stats-card').scrollIntoViewIfNeeded();
   log('stats', (await page.locator('#stats').textContent()) ?? '');
   await page.click('#revoke');
-  log('revoke', await settled(page));
+  log('revoke', await ok(page));
+  assert.ok(await page.locator('#start-card').isVisible());
   await shot('09-revoked');
   await close();
 
   // 3. The launch video's numbers, labelled as demo data.
   const demo = await openApp(undefined, '/?demo');
   await demo.page.click('#connect');
-  await settled(demo.page);
+  await ok(demo.page);
   await demo.page.click('#start');
-  await settled(demo.page);
+  await ok(demo.page);
   await demo.shot('10-demo-order');
   await demo.page.selectOption('[name=type]', 'LIMIT');
   await demo.page.click('#order button');
-  log('demo', await settled(demo.page));
+  log('demo', await ok(demo.page));
+  assert.match(await demo.page.locator('#fills').innerText(), /25 USDC/);
   await demo.shot('11-demo-fill');
   await demo.close();
 } finally {
+  await cleanUp();
   await stop();
 }

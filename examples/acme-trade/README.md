@@ -12,6 +12,8 @@ What a user does:
 
 ## Run it
 
+Needs Node 20.19 or later, or 22.12 or later.
+
 ```bash
 (cd ../.. && yarn install && yarn build)
 yarn install
@@ -41,7 +43,7 @@ http://localhost:5199/?demo needs no wallet and sends nothing. It shows made-up 
 | `yarn e2e`          | The whole flow on testnet in Chrome, with screenshots |
 | `yarn e2e:failures` | Triggers each failure on testnet and prints its code  |
 
-The two testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders. Variables, all in the gitignored `.env.local`:
+The two testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders: each `yarn e2e` run buys 0.001 BTC and keeps the position. At the end both revoke the builder's approval, which ends the test wallet's sessions with that builder. `ethers` comes from the repo root. Variables, all in the gitignored `.env.local`:
 
 | Variable                 | Used for                                         |
 | ------------------------ | ------------------------------------------------ |

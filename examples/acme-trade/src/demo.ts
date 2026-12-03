@@ -7,6 +7,13 @@ import type { AcmeConfig } from './config.ts';
 /** Made-up numbers, used only for screens labelled "Demo data". */
 export const DEMO_ORDER = { size: '0.5', price: '100000' } as const;
 
+export const DEMO_CONFIG: AcmeConfig = {
+  builderAccount:
+    '0x0000000000000000000000000000000000000000000000000000000000ace',
+  feeRate: '0.0005',
+  maxFeeRate: '0.001',
+};
+
 const AS_OF = Date.UTC(2026, 11, 1, 12);
 
 function demoStats(account: string): BuilderStats {
@@ -41,7 +48,7 @@ export function demoBackend(config: AcmeConfig): Backend {
     placeOrder: async (order) => {
       if (!open) throw new Error('Start trading first');
       const id = `demo-${fills.length + 1}`;
-      const price = order.price ?? DEMO_ORDER.price;
+      const price = order.price || DEMO_ORDER.price;
       const shared = {
         id,
         account: '0x0ace',

@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import * as Paradex from '@paradex/sdk';
 import { ethers } from 'ethers';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite';
@@ -65,6 +66,9 @@ const INJECTED_WALLET = `
       }
       return result;
     },
+    on: (event, handler) => {
+      if (event === 'accountsChanged') window.__accountsChanged = handler;
+    },
   };
 `;
 
@@ -126,4 +130,32 @@ export async function settled(page: Page): Promise<string> {
     { timeout: 60_000 },
   );
   return (await page.locator('#message').textContent()) ?? '';
+}
+
+/** Like `settled`, for a step that must work. */
+export async function ok(page: Page): Promise<string> {
+  const text = await settled(page);
+  if ((await page.locator('#message.error').count()) > 0) {
+    throw new Error(`The app shows an error: ${text}`);
+  }
+  return text;
+}
+
+/** The SDK with the test key in Node, for what the app itself cannot do. */
+export async function connectTrader(
+  privateKey: string,
+  maxFeeRate = '0.001',
+): Promise<Paradex.BuilderApp> {
+  return await Paradex.BuilderApp.connect({
+    environment: 'testnet',
+    wallet: Paradex.Wallet.fromEthers({
+      signer: new ethers.Wallet(privateKey),
+      chainId: 11155111,
+    }),
+    builder: {
+      account: env('VITE_BUILDER_ACCOUNT'),
+      feeRate: '0.0005',
+      maxFeeRate,
+    },
+  });
 }

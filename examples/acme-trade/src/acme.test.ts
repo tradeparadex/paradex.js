@@ -54,6 +54,13 @@ test('demo: 0.5 BTC at 100,000 pays 25 USDC at 5 bps', async () => {
   const [fill] = await backend.listFills();
   assert.equal(fill?.builder_fee, '25');
   assert.equal(fill?.builder, '0xb1');
+  await backend.placeOrder({
+    ...order,
+    type: 'MARKET',
+    size: '0.5',
+    price: '',
+  });
+  assert.equal((await backend.listFills())[0]?.builder_fee, '25');
   await backend.revoke();
   await assert.rejects(backend.placeOrder({ ...order, ...DEMO_ORDER }));
 });

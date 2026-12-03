@@ -2,12 +2,15 @@ import type { Eip1193Provider, Fill } from '@paradex/sdk';
 
 import type { Backend, Connected, Stats } from './backend.ts';
 import { MARKET, readConfig, type AcmeConfig } from './config.ts';
-import { DEMO_ORDER, demoBackend } from './demo.ts';
+import { DEMO_CONFIG, DEMO_ORDER, demoBackend } from './demo.ts';
 import { bps, errorText, shortAddress, usdc } from './format.ts';
 import { liveBackend } from './live.ts';
 
 type InjectedProvider = Eip1193Provider & {
-  on?: (event: 'accountsChanged', handler: () => void) => void;
+  on?: (
+    event: 'accountsChanged',
+    handler: (accounts: readonly string[]) => void,
+  ) => void;
 };
 
 function $<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -26,16 +29,18 @@ function loadConfig(): AcmeConfig {
 }
 
 const demo = new URLSearchParams(location.search).has('demo');
-const config = loadConfig();
+const config = demo ? DEMO_CONFIG : loadConfig();
 const provider = (window as { ethereum?: InjectedProvider }).ethereum;
 const backend: Backend = demo
   ? demoBackend(config)
   : liveBackend(config, provider, (reason) => {
+      sessionDropped = true;
       sessionOver(`Your session ended. ${errorText(reason)}`);
     });
 
 let connected: Connected | undefined;
 let restingOrder: string | undefined;
+let sessionDropped = false;
 
 function say(text: string, kind: 'info' | 'error' = 'info'): void {
   const message = $('message');
@@ -48,11 +53,13 @@ function say(text: string, kind: 'info' | 'error' = 'info'): void {
 async function run(text: string, action: () => Promise<void>): Promise<void> {
   const buttons = [...document.querySelectorAll('button')];
   for (const b of buttons) b.disabled = true;
+  sessionDropped = false;
   say(text);
   try {
     await action();
   } catch (error) {
-    say(errorText(error), 'error');
+    // A dropped session has already said so, and why.
+    if (!sessionDropped) say(errorText(error), 'error');
   } finally {
     for (const b of buttons) b.disabled = false;
   }
@@ -112,7 +119,7 @@ function fillRow(fill: Fill): HTMLTableRowElement {
   return row;
 }
 
-async function refresh(): Promise<void> {
+async function refresh(): Promise<readonly Fill[]> {
   const [fills, orders] = await Promise.all([
     backend.listFills(),
     backend.listOpenOrders(),
@@ -120,10 +127,34 @@ async function refresh(): Promise<void> {
   const [order] = orders;
   setResting(
     order?.id,
-    order != null ? `Open order: ${order.size} at ${order.price}` : '',
+    order != null
+      ? `Open order${orders.length > 1 ? ` (1 of ${orders.length})` : ''}: ${order.size} at ${order.price}`
+      : '',
   );
   $('fills').replaceChildren(...fills.map(fillRow));
   $('no-fills').hidden = fills.length > 0;
+  return fills;
+}
+
+/** After an action that worked: a failed refresh must not hide that. */
+async function refreshAfter(done: string): Promise<readonly Fill[]> {
+  try {
+    return await refresh();
+  } catch (error) {
+    if (!sessionDropped) {
+      say(`${done} Could not refresh: ${errorText(error)}`, 'error');
+    }
+    return [];
+  }
+}
+
+/** The fill is written just after the order is accepted. */
+async function waitForFill(orderId: string, done: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const fills = await refreshAfter(done);
+    if (sessionDropped || fills.some((f) => f.order_id === orderId)) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
 }
 
 function showStats(stats: Stats | undefined, isDemo: boolean): void {
@@ -163,8 +194,9 @@ $('connect').addEventListener('click', () => {
     say('');
     if (connected.sessionRestored) {
       showTrading();
-      say('Welcome back. Your session is still open.');
-      await refresh();
+      const text = 'Welcome back. Your session is still open.';
+      say(text);
+      await refreshAfter(text);
     } else {
       showStart();
     }
@@ -176,6 +208,7 @@ $('connect').addEventListener('click', () => {
       })
       .catch(() => {
         showStats(undefined, false);
+        $('stats').textContent = 'Could not load stats.';
       });
   });
 });
@@ -186,12 +219,11 @@ $('start').addEventListener('click', () => {
     const isNew = connected?.accountExists === false;
     if (connected != null) connected = { ...connected, accountExists: true };
     showTrading();
-    say(
-      isNew
-        ? 'Account opened and fee approved. You can trade once it is active.'
-        : 'Approved. You can trade now.',
-    );
-    await refresh();
+    const text = isNew
+      ? 'Account opened and fee approved. You can trade once it is active.'
+      : 'Approved. You can trade now.';
+    say(text);
+    await refreshAfter(text);
   });
 });
 
@@ -212,10 +244,9 @@ form.addEventListener('submit', (event) => {
       size: field('size').value,
       ...(type === 'LIMIT' || demo ? { price: field('price').value } : {}),
     });
-    say(`Order sent with a ${bps(order.builder_fee_rate ?? '0')} builder fee.`);
-    // The fill is written just after the order is accepted.
-    if (!demo) await new Promise((resolve) => setTimeout(resolve, 2000));
-    await refresh();
+    const text = `Order sent with a ${bps(order.builder_fee_rate ?? '0')} builder fee.`;
+    say(text);
+    await waitForFill(order.id, text);
   });
 });
 
@@ -223,12 +254,14 @@ $('cancel').addEventListener('click', () => {
   void run('Cancelling…', async () => {
     if (restingOrder != null) await backend.cancelOrder(restingOrder);
     say('Order cancelled.');
-    await refresh();
+    await refreshAfter('Order cancelled.');
   });
 });
 
 $('refresh').addEventListener('click', () => {
-  void run('', refresh);
+  void run('', async () => {
+    await refresh();
+  });
 });
 
 $('show-demo-stats').addEventListener('click', () => {
@@ -246,8 +279,12 @@ $('revoke').addEventListener('click', () => {
   });
 });
 
-provider?.on?.('accountsChanged', () => {
-  location.reload();
+// The wallet also reports the account the user first connects with.
+provider?.on?.('accountsChanged', (accounts) => {
+  if (demo || connected == null) return;
+  if (accounts[0]?.toLowerCase() !== connected.owner.toLowerCase()) {
+    location.reload();
+  }
 });
 
 $('demo-badge').hidden = !demo;

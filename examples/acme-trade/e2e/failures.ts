@@ -2,10 +2,17 @@
  * What goes wrong, and what the SDK says about it, on testnet. Each line is
  * one failure with its code; none of the orders can fill (price 30,000).
  */
+import assert from 'node:assert/strict';
 import * as Paradex from '@paradex/sdk';
-import { ethers } from 'ethers';
 
-import { env, openApp, settled, stop, testWallet } from './harness.ts';
+import {
+  connectTrader,
+  env,
+  openApp,
+  settled,
+  stop,
+  testWallet,
+} from './harness.ts';
 
 const key = env('TRADER_PRIVATE_KEY');
 const builder = {
@@ -22,30 +29,20 @@ const order = {
   instruction: 'POST_ONLY',
 } as const;
 
-const connect = async (
-  maxFeeRate = builder.maxFeeRate,
-): Promise<Paradex.BuilderApp> =>
-  await Paradex.BuilderApp.connect({
-    environment: 'testnet',
-    wallet: Paradex.Wallet.fromEthers({
-      signer: new ethers.Wallet(key),
-      chainId: 11155111,
-    }),
-    builder: { ...builder, maxFeeRate },
-  });
-
 async function outcome(
   name: string,
+  expected: string,
   action: () => Promise<unknown>,
 ): Promise<void> {
+  let code = 'accepted';
+  let hint = '';
   try {
-    const result = await action();
-    const id = (result as { id?: string } | null)?.id;
-    console.log(`${name}: accepted${id != null ? ` (${id})` : ''}`);
+    await action();
   } catch (error) {
-    const { code, status, hint } = Paradex.Errors.describe(error);
-    console.log(`${name}: ${code} ${status ?? '-'} ${hint}`);
+    ({ code, hint } = Paradex.Errors.describe(error));
   }
+  console.log(`${name}: ${code} ${hint}`);
+  assert.equal(code, expected, name);
 }
 
 const wait = async (seconds: number): Promise<void> => {
@@ -66,10 +63,10 @@ try {
   await page.click('#start');
   await settled(page);
 
-  const app = await connect();
+  const app = await connectTrader(key);
 
   // A session open in the app while the approval is revoked elsewhere.
-  await outcome('revoke approval', async () => {
+  await outcome('revoke approval', 'accepted', async () => {
     await app.revokeApproval();
   });
   await wait(3);
@@ -97,7 +94,7 @@ try {
     environment: 'testnet',
     paradexChain: app.config.paradexChainId,
   });
-  await outcome('no approval', async () =>
+  await outcome('no approval', 'BUILDER_NOT_APPROVED', async () =>
     accounts.placeOrder(app.account.address, {
       ...order,
       builder: builder.account,
@@ -108,21 +105,21 @@ try {
 
   // Fees: above the session's ceiling, then above the market's cap.
   const session = await app.openSession({ label: 'Acme Trade failures' });
-  await outcome('fee above approved (SDK check)', async () =>
+  await outcome('fee above approved (SDK check)', 'UNKNOWN', async () =>
     session.placeOrder({ ...order, builderFeeRate: '0.0011' }),
   );
-  await outcome('fee above approved (server)', async () =>
-    session.accounts.placeOrder(session.account, {
-      ...order,
-      builder: builder.account,
-      builderFeeRate: '0.0011',
-    }),
+  await outcome(
+    'fee above approved (server)',
+    'BUILDER_FEE_RATE_OVER_APPROVAL',
+    async () =>
+      session.accounts.placeOrder(session.account, {
+        ...order,
+        builder: builder.account,
+        builderFeeRate: '0.0011',
+      }),
   );
-  await outcome('market order', async () =>
-    session.placeOrder({ ...order, type: 'MARKET', instruction: 'IOC' }),
-  );
-  const high = await connect('0.003');
-  await outcome('approve above the platform cap', async () => {
+  const high = await connectTrader(key, '0.003');
+  await outcome('approve above the platform cap', 'INVALID_GRANT', async () => {
     const s = await high.openSession({ label: 'Acme Trade failures' });
     try {
       await s.placeOrder({ ...order, builderFeeRate: '0.0026' });
@@ -133,35 +130,43 @@ try {
 
   // Revoked: by this client, and by another.
   await session.revoke();
-  await outcome('order after revoke', async () => session.placeOrder(order));
-  await outcome('revoke twice', async () => {
+  await outcome('order after revoke', 'GRANT_REVOKED', async () =>
+    session.placeOrder(order),
+  );
+  await outcome('revoke twice', 'GRANT_REVOKED', async () => {
     await session.revoke();
   });
 
   // Expired.
-  await outcome('expired session', async () => {
+  await outcome('expired session', 'GRANT_EXPIRED', async () => {
     const short = await app.openSession({ ttlSeconds: 60 });
     await wait(75);
     return await short.placeOrder(order);
   });
 
   // An injected wallet cannot list approvals.
-  await outcome('list approvals, injected wallet', async () => {
-    const injected = await Paradex.BuilderApp.connect({
-      environment: 'testnet',
-      wallet: Paradex.Wallet.fromEip1193({
-        provider: {
-          request: async ({ method, params }) =>
-            await wallet.request(method, params ?? []),
-        },
-      }),
-      builder,
-    });
-    return await injected.listApprovals();
-  });
+  await outcome(
+    'list approvals, injected wallet',
+    'OWNER_LOGIN_NEEDS_PARADEX_APP',
+    async () => {
+      const injected = await Paradex.BuilderApp.connect({
+        environment: 'testnet',
+        wallet: Paradex.Wallet.fromEip1193({
+          provider: {
+            request: async ({ method, params }) =>
+              await wallet.request(method, params ?? []),
+          },
+        }),
+        builder,
+      });
+      return await injected.listApprovals();
+    },
+  );
   for (const a of await app.listApprovals({ includeInactive: true })) {
     console.log(`approval: ${a.builder.account.slice(0, 8)} ${a.status}`);
   }
 } finally {
+  // Ends every session and order this run may have left open.
+  await (await connectTrader(key)).revokeApproval();
   await stop();
 }

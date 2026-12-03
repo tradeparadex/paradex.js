@@ -66,7 +66,10 @@
             <input name="price" inputmode="decimal" required />
           </label>
           <p class="fee">
-            <span>Acme Trade fee (<span id="order-fee-rate"></span>)</span>
+            <span
+              >Estimated Acme Trade fee (<span id="order-fee-rate"></span
+              >)</span
+            >
             <strong id="fee"></strong>
           </p>
           <button class="primary">Place order</button>
@@ -107,8 +110,9 @@
       <section id="settings-card" hidden>
         <h2>Settings</h2>
         <p>
-          Ending the session stops Acme Trade from trading for you. Its fee
-          approval stays until it expires, or until you revoke it on Paradex.
+          Ending the session stops Acme Trade from trading for you and cancels
+          its open orders. Its fee approval stays until it expires, or until you
+          revoke it on Paradex.
         </p>
         <button id="revoke">End session</button>
         <a id="approvals" target="_blank" rel="noopener noreferrer">
