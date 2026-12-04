@@ -88,9 +88,11 @@ same flow asks the user to sign a subkey registration.
 
 - **Ending a session keeps the approval.** `session.revoke()` does not end
   the builder approval the session's grant carried; it stays active until it
-  expires. `app.revokeApproval()` ends it (with an injected wallet, link to
-  `app.approvalsSettingsUrl`), revokes the account's sessions naming your
-  builder, and cancels resting orders naming it.
+  expires, by default when the last of the sessions that carried it would
+  have expired. `app.revokeApproval()` ends it (with an injected wallet, link
+  to `app.approvalsSettingsUrl`), revokes every session of the account naming
+  your builder on every device, including your page's own, and cancels
+  resting orders naming it.
 
 - **Owner login prompt.** `listApprovals()` and `revokeApproval()` need the
   owner's own login: a Sign-In with Ethereum message naming the Paradex app
