@@ -604,7 +604,8 @@ export class BuilderSession {
         this.session.grant.builder.maxFeeRate,
       )
     ) {
-      throw new Error(
+      throw new BuilderAppError(
+        'BUILDER_FEE_RATE_OVER_APPROVAL',
         `builderFeeRate ${builderFeeRate} is above the session's approved ${this.session.grant.builder.maxFeeRate}`,
       );
     }
