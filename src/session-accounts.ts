@@ -423,8 +423,10 @@ export class SessionAccounts {
    *
    * Handlers get the objects the JSON feed sends. Some fields are not in the
    * binary messages the server sends, such as a fill's builder fee: read
-   * those from the REST API. Two channels that share a market, such as
-   * `orders.ALL` and `orders.BTC-USD-PERP`, can't be open together.
+   * those from the REST API. `orders.*` and `fills.*` channels share one
+   * `.ALL` subscription, so `orders.ALL` and `orders.BTC-USD-PERP` can be
+   * open together. Two market channels of one kind that share a market,
+   * such as `trades.ALL` and `trades.BTC-USD-PERP`, can't.
    */
   async subscribe(
     account: string,
