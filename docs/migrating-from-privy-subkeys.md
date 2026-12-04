@@ -80,17 +80,11 @@ same flow asks the user to sign a subkey registration.
    to expect at launch:
    - `BUILDER_CODES_NOT_ENABLED` (403): Builder Codes is not on for the account yet.
    - `BUILDER_NOT_APPROVED` (403): no live approval, or the session's grant names another builder.
-   - `INVALID_REQUEST_PARAMETER` (400): the hint gives the reason and `error.data` the field, such as a fee over the market's cap.
+   - `INVALID_REQUEST_PARAMETER` (400): see `error.data` for the field, such as a fee over the market's cap.
    - `ONBOARDING_RATE_LIMITED` (429) and `INSUFFICIENT_MIN_CHAIN_BALANCE` (400) when opening an account. A Privy wallet's access token skips the balance check for verified users.
    - `RFQ_NOT_ENABLED` (403): RFQ is not enabled for the account. Sessions do not carry builder fees on RFQ at launch.
 
 ## Things to know
-
-- **Ending a session keeps the approval.** `session.revoke()` does not end
-  the builder approval the session's grant carried; it stays active until it
-  expires. `app.revokeApproval()` ends it (with an injected wallet, link to
-  `app.approvalsSettingsUrl`), and revokes the account's sessions naming
-  your builder.
 
 - **Owner login prompt.** `listApprovals()` and `revokeApproval()` need the
   owner's own login: a Sign-In with Ethereum message naming the Paradex app

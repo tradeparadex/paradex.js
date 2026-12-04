@@ -546,6 +546,8 @@ describe('REST routing', () => {
       side: 'SELL',
       type: 'MARKET',
       size: '1',
+      // Callers may pass one; it is ignored.
+      price: '100',
       instruction: 'IOC',
     });
     await accounts.cancelOrder(SUB, 'order/1');

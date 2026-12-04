@@ -604,8 +604,7 @@ export class BuilderSession {
         this.session.grant.builder.maxFeeRate,
       )
     ) {
-      throw new BuilderAppError(
-        'BUILDER_FEE_RATE_OVER_APPROVAL',
+      throw new Error(
         `builderFeeRate ${builderFeeRate} is above the session's approved ${this.session.grant.builder.maxFeeRate}`,
       );
     }
@@ -713,13 +712,8 @@ export class BuilderSession {
    * Ends the session on the server and deletes its key from storage. Its
    * resting orders, TWAPs and untriggered stops are cancelled. With
    * `cancelOrders: false` only resting orders are kept: a grant that names
-   * a builder still has its TWAPs and untriggered stops cancelled.
-   *
-   * The builder approval the grant carried stays active until it expires
-   * (by default, when the session would have). To end it too, call
-   * {@link BuilderApp.revokeApproval}, which also revokes the account's
-   * sessions naming the builder. With an injected wallet, link to
-   * {@link BuilderApp.approvalsSettingsUrl} instead.
+   * a builder still has its TWAPs and untriggered stops cancelled. The
+   * grant's builder approval ends with it.
    */
   async revoke(
     options: { readonly cancelOrders?: boolean } = {},
