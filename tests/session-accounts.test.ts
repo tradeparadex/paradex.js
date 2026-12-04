@@ -539,13 +539,15 @@ describe('REST routing', () => {
     ).toBe(false);
   });
 
-  test('market orders sign price 0; cancel routes by account', async () => {
+  test('market orders sign price 0 and send none; cancel routes by account', async () => {
     const { accounts, transport } = setup();
     await accounts.placeOrder(MAIN, {
       market: 'ETH-USD-PERP',
       side: 'SELL',
       type: 'MARKET',
       size: '1',
+      // Callers may pass one; it is ignored.
+      price: '100',
       instruction: 'IOC',
     });
     await accounts.cancelOrder(SUB, 'order/1');
@@ -553,7 +555,21 @@ describe('REST routing', () => {
     const order = JSON.parse(
       calls.find((r) => r.url.endsWith('/v1/orders'))?.body ?? '{}',
     );
-    expect(order.price).toBe('0');
+    // The server refuses a market order that sends a price.
+    expect(order).not.toHaveProperty('price');
+    // Signed with price 0, whatever price the caller passed.
+    const typedData = buildOrderTypedData(
+      PARADEX_CHAIN,
+      { market: 'ETH-USD-PERP', side: 'SELL', type: 'MARKET', size: '1' },
+      Number(order.signature_timestamp),
+    );
+    expect(
+      verifyStark(
+        key.publicKey,
+        Starknet.typedData.getMessageHash(typedData, MAIN),
+        JSON.parse(String(order.signature)) as string[],
+      ),
+    ).toBe(true);
     expect(order.instruction).toBe('IOC');
     expect(order.flags).toBeUndefined();
     const cancel = calls.find((r) => r.method === 'DELETE');
