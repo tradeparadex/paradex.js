@@ -97,6 +97,8 @@ export interface BuilderAppParams {
   readonly wsUrl?: string;
   readonly transport?: HttpTransport;
   readonly webSocketFactory?: WebSocketFactory;
+  /** See {@link SessionAccountsParams.onMessageError}. */
+  readonly onMessageError?: (error: Error) => void;
   /** Defaults to {@link SIWE_DOMAINS}. */
   readonly siweDomain?: string;
   /**
@@ -410,6 +412,9 @@ export class BuilderApp {
       ...(this.params.webSocketFactory != null
         ? { webSocketFactory: this.params.webSocketFactory }
         : {}),
+      ...(this.params.onMessageError != null
+        ? { onMessageError: this.params.onMessageError }
+        : {}),
       ...(this.params.now != null ? { now: this.params.now } : {}),
       // A session that ended is never usable again: delete its key so
       // restoreSession() does not offer it.
@@ -695,7 +700,12 @@ export class BuilderSession {
     return await this.accounts.status();
   }
 
-  /** Subscribes to a websocket channel; returns the unsubscribe function. */
+  /**
+   * Subscribes to a websocket channel, such as `orders.ALL`, `fills.ALL`,
+   * `positions`, `account` or `bbo.BTC-USD-PERP`; returns the unsubscribe
+   * function. Fills come without the builder fee: read it with
+   * {@link listFills}. See {@link SessionAccounts.subscribe}.
+   */
   async subscribe(
     channel: string,
     handler: (data: unknown) => void,
