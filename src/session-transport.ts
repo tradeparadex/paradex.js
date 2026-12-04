@@ -43,6 +43,8 @@ export const fetchTransport: HttpTransport = async (request) => {
 /** The subset of the WHATWG `WebSocket` used here. */
 export interface WebSocketLike {
   readonly readyState: number;
+  /** Set to `arraybuffer`: the server's data messages are binary. */
+  binaryType?: string;
   send: (data: string) => void;
   close: (code?: number, reason?: string) => void;
   onopen: ((event: unknown) => void) | null;

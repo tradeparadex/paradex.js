@@ -134,6 +134,7 @@ interface Sent {
 export class MockSocket implements WebSocketLike {
   static instances: MockSocket[] = [];
   readyState = 0;
+  binaryType = 'blob';
   readonly sent: Sent[] = [];
   onopen: ((event: unknown) => void) | null = null;
   onmessage: ((event: { readonly data: unknown }) => void) | null = null;
@@ -176,6 +177,10 @@ export class MockSocket implements WebSocketLike {
     this.onmessage?.({
       data: typeof message === 'string' ? message : JSON.stringify(message),
     });
+  }
+
+  receiveBinary(data: unknown): void {
+    this.onmessage?.({ data });
   }
 
   close(): void {
