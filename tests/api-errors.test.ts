@@ -170,4 +170,23 @@ test('isApiErrorCode narrows to the classes that raise the code', () => {
   const status = (e: SessionApiError): number =>
     isApiErrorCode(e, 'RFQ_NOT_ENABLED') ? 0 : e.status;
   expect(status(new SessionApiError(400, 'bad'))).toBe(400);
+
+  // A code that says nothing about the class drops no type when false.
+  const message = (e: unknown, code: string): string => {
+    if (isApiErrorCode(e, 'NETWORK_ERROR')) return `retry ${e.message}`;
+    if (isApiErrorCode(e, 'UNKNOWN')) return 'unknown';
+    if (isApiErrorCode(e, code)) return 'code';
+    return e instanceof Error ? e.message : '';
+  };
+  expect(message(new TypeError('Failed to fetch'), 'X')).toBe(
+    'retry Failed to fetch',
+  );
+  expect(message(new SessionApiError(400, 'bad'), 'X')).toBe('bad');
+  const either = (e: BuilderAppError): string =>
+    isApiErrorCode(e, 'INVALID_ORDER' as 'INVALID_ORDER' | 'UNKNOWN')
+      ? 'x'
+      : e.code;
+  expect(either(new BuilderAppError('STARK_OWNED_ACCOUNT', 'x'))).toBe(
+    'STARK_OWNED_ACCOUNT',
+  );
 });

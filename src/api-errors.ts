@@ -200,24 +200,31 @@ type SdkOnlyErrorCode = Exclude<
 /** Codes {@link describeApiError} gives an error that carries none. */
 type DerivedErrorCode = 'NETWORK_ERROR' | 'UNKNOWN' | `HTTP_${number}`;
 
-type CodedError =
-  | SessionApiError
-  | BuilderAppError
-  | SessionGrantError
-  | WalletRejectedError;
+declare const derivedCode: unique symbol;
+
+/**
+ * A type no value has: `isApiErrorCode` narrows to it when the code says
+ * nothing about the class, so a false answer drops no type either.
+ */
+export interface DerivedApiErrorCode<C extends string> {
+  readonly [derivedCode]: C;
+}
 
 /**
  * What `isApiErrorCode(error, C)` narrows `error` to: the classes that can
  * carry `C`, with `code` fixed to `C` so an error of the same class with
- * another code is left in the other branch. A code {@link describeApiError}
- * derives, such as `NETWORK_ERROR`, does not narrow.
+ * another code is left in the other branch. `NETWORK_ERROR` narrows only to
+ * `TypeError`, and `UNKNOWN` or a `string` code not at all, without
+ * dropping a type when the answer is false.
  */
 export type ApiErrorWithCode<C extends string> = string extends C
-  ? CodedError
+  ? DerivedApiErrorCode<C>
   : C extends DerivedErrorCode
     ? C extends `HTTP_${number}`
       ? SessionApiError & { readonly code: undefined }
-      : unknown
+      : C extends 'NETWORK_ERROR'
+        ? TypeError & DerivedApiErrorCode<C>
+        : DerivedApiErrorCode<C>
     :
         | (C extends 'WALLET_REJECTED' ? WalletRejectedError : never)
         | (C extends SessionGrantErrorCode
