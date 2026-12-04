@@ -121,6 +121,9 @@ test('isApiErrorCode matches every code describeApiError reports', () => {
     new SessionGrantError('ACCOUNT_NOT_IN_GRANT', 'x'),
     new BuilderAppError('INVALID_ORDER', 'x'),
     new SessionApiError(403, { error: 'RFQ_NOT_ENABLED', message: 'x' }),
+    new SessionApiError(502, 'Bad Gateway'),
+    new TypeError('Failed to fetch'),
+    new Error('x'),
   ];
   for (const error of errors) {
     const { code } = describeApiError(error);
@@ -139,6 +142,7 @@ test('isApiErrorCode narrows to the classes that raise the code', () => {
       seen.push(error.data, error.status);
     }
     if (isApiErrorCode(error, 'WALLET_REJECTED')) seen.push(error.walletError);
+    if (isApiErrorCode(error, 'HTTP_502')) seen.push(error.status);
     if (isApiErrorCode(error, 'INVALID_ORDER')) {
       // @ts-expect-error: only the SDK raises INVALID_ORDER.
       seen.push(error.data);
@@ -155,4 +159,15 @@ test('isApiErrorCode narrows to the classes that raise the code', () => {
     data: { size: 'not a decimal' },
   });
   expect(read(error)).toEqual([{ size: 'not a decimal' }, 400]);
+  expect(read(new SessionApiError(502, 'Bad Gateway'))).toEqual([502]);
+
+  // A false answer leaves the class: it may carry another code.
+  const codeOf = (e: BuilderAppError): string =>
+    isApiErrorCode(e, 'INVALID_ORDER') ? 'invalid' : e.code;
+  expect(codeOf(new BuilderAppError('STARK_OWNED_ACCOUNT', 'x'))).toBe(
+    'STARK_OWNED_ACCOUNT',
+  );
+  const status = (e: SessionApiError): number =>
+    isApiErrorCode(e, 'RFQ_NOT_ENABLED') ? 0 : e.status;
+  expect(status(new SessionApiError(400, 'bad'))).toBe(400);
 });

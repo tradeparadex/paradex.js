@@ -156,8 +156,8 @@ export type BuilderAppErrorCode =
 
 /** `INVALID_ORDER` has none: its message is the reason. */
 const BUILDER_APP_HELP: Partial<Record<BuilderAppErrorCode, string>> = {
-  BUILDER_FEE_RATE_OVER_APPROVAL:
-    "The order's builder fee rate is above the rate the user approved.",
+  // The server raises it too; the SDK checks first.
+  BUILDER_FEE_RATE_OVER_APPROVAL: HELP.BUILDER_FEE_RATE_OVER_APPROVAL?.hint,
   STARK_OWNED_ACCOUNT:
     "This wallet's Paradex account can't trade through builder apps yet; the user can keep using it in the Paradex app.",
   OWNER_LOGIN_NEEDS_PARADEX_APP:
@@ -172,10 +172,22 @@ const BUILDER_APP_HELP: Partial<Record<BuilderAppErrorCode, string>> = {
  */
 export class BuilderAppError extends Error {
   readonly code: BuilderAppErrorCode;
-  constructor(code: BuilderAppErrorCode, message: string) {
+  /** `options.cause` is the error this one wraps, as `Error`'s own `cause`. */
+  constructor(
+    code: BuilderAppErrorCode,
+    message: string,
+    options: { readonly cause?: unknown } = {},
+  ) {
     super(message);
     this.name = 'BuilderAppError';
     this.code = code;
+    if ('cause' in options) {
+      Object.defineProperty(this, 'cause', {
+        value: options.cause,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
 }
 
@@ -185,6 +197,9 @@ type SdkOnlyErrorCode = Exclude<
   KnownSessionApiErrorCode
 >;
 
+/** Codes {@link describeApiError} gives an error that carries none. */
+type DerivedErrorCode = 'NETWORK_ERROR' | 'UNKNOWN' | `HTTP_${number}`;
+
 type CodedError =
   | SessionApiError
   | BuilderAppError
@@ -192,38 +207,45 @@ type CodedError =
   | WalletRejectedError;
 
 /**
- * The errors that can carry `C`: the SDK class that raises it, and
- * `SessionApiError` unless only the SDK raises it.
+ * What `isApiErrorCode(error, C)` narrows `error` to: the classes that can
+ * carry `C`, with `code` fixed to `C` so an error of the same class with
+ * another code is left in the other branch. A code {@link describeApiError}
+ * derives, such as `NETWORK_ERROR`, does not narrow.
  */
 export type ApiErrorWithCode<C extends string> = string extends C
   ? CodedError
-  :
-      | (C extends 'WALLET_REJECTED' ? WalletRejectedError : never)
-      | (C extends SessionGrantErrorCode ? SessionGrantError : never)
-      | (C extends BuilderAppErrorCode ? BuilderAppError : never)
-      | (C extends SdkOnlyErrorCode ? never : SessionApiError);
+  : C extends DerivedErrorCode
+    ? C extends `HTTP_${number}`
+      ? SessionApiError & { readonly code: undefined }
+      : unknown
+    :
+        | (C extends 'WALLET_REJECTED' ? WalletRejectedError : never)
+        | (C extends SessionGrantErrorCode
+            ? SessionGrantError & { readonly code: C }
+            : never)
+        | (C extends BuilderAppErrorCode
+            ? BuilderAppError & { readonly code: C }
+            : never)
+        | (C extends SdkOnlyErrorCode
+            ? never
+            : SessionApiError & { readonly code: C });
 
 /**
- * Whether `error` has `code`, whether the server or the SDK raised it, the
- * code {@link describeApiError} reports. It narrows to the classes that can
- * carry the code, so a server-only code such as `INVALID_REQUEST_PARAMETER`
- * gives a `SessionApiError` with its `data`.
+ * Whether {@link describeApiError} reports `code` for `error`, whether the
+ * server or the SDK raised it. It narrows to the classes that can carry the
+ * code, so a server-only code such as `INVALID_REQUEST_PARAMETER` gives a
+ * `SessionApiError` with its `data`.
  */
 export function isApiErrorCode<
   C extends
     | KnownSessionApiErrorCode
     | BuilderAppErrorCode
     | SessionGrantErrorCode
+    | DerivedErrorCode
     | 'WALLET_REJECTED'
     | (string & Record<never, never>),
 >(error: unknown, code: C): error is ApiErrorWithCode<C> {
-  if (error instanceof WalletRejectedError) return code === 'WALLET_REJECTED';
-  return (
-    (error instanceof SessionApiError ||
-      error instanceof BuilderAppError ||
-      error instanceof SessionGrantError) &&
-    error.code === code
-  );
+  return describeApiError(error).code === code;
 }
 
 /** `hint`, then the fields the server named or else its message. */

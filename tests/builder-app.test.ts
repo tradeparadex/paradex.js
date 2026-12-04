@@ -673,6 +673,8 @@ describe('restoring sessions', () => {
         code: 'INVALID_ORDER',
         hint: (bad as Error).message,
       });
+      // The signing error it wraps, with its stack.
+      expect((bad as { cause?: unknown }).cause).toBeInstanceOf(Error);
     }
     expect(requests('POST', '/v1/orders')).toHaveLength(0);
   });

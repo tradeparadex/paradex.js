@@ -150,6 +150,7 @@ export type {
 export { BuilderAppError } from './api-errors.js';
 export type {
   ApiErrorDescription,
+  ApiErrorWithCode,
   BuilderAppErrorCode,
   BuilderCancelReason,
 } from './api-errors.js';

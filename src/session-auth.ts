@@ -161,6 +161,7 @@ export function buildOrderTypedData(
     throw new BuilderAppError(
       'INVALID_ORDER',
       error instanceof Error ? error.message : String(error),
+      { cause: error },
     );
   }
 }
