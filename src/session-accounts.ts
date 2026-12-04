@@ -1,6 +1,17 @@
 import BigNumber from 'bignumber.js';
 
 import {
+  binaryFrame,
+  channelDelivers,
+  channelDeliversText,
+  channelsOverlap,
+  decodeSbe,
+  isSbeFrame,
+  subscriptionChannel,
+  withSbeParams,
+  type SbeMessage,
+} from './sbe.js';
+import {
   buildAuthTypedData,
   buildOrderTypedData,
   jwtExpiry,
@@ -74,6 +85,11 @@ export interface SessionAccountsParams {
    * `restore()` keeps returning the ended session until it expires.
    */
   readonly onDropped?: (reason: SessionGrantError) => void;
+  /**
+   * Called when a websocket message can't be read, once for each kind on a
+   * connection. Defaults to `console.error`.
+   */
+  readonly onMessageError?: (error: Error) => void;
 }
 
 export interface SessionRequest {
@@ -242,7 +258,7 @@ export class SessionAccounts {
     this.accounts = grantAccounts(grant);
     this.transport = params.transport ?? fetchTransport;
     this.apiUrl = params.apiUrl ?? defaultApiUrl(grant.environment);
-    this.wsUrl = params.wsUrl ?? defaultWsUrl(grant.environment);
+    this.wsUrl = withSbeParams(params.wsUrl ?? defaultWsUrl(grant.environment));
     this.webSocketFactory = params.webSocketFactory ?? defaultWebSocketFactory;
     this.refreshMargin = params.refreshMarginSeconds ?? 60;
     this.scheduleExpiry();
@@ -406,6 +422,13 @@ export class SessionAccounts {
    * Subscribes to a channel on `account`'s socket, opening and authenticating
    * it if needed. Returns an unsubscribe function; the socket closes once its
    * last subscription is gone.
+   *
+   * Handlers get the objects the JSON feed sends. Some fields are not in the
+   * binary messages the server sends, such as a fill's builder fee: read
+   * those from the REST API. `orders.*` and `fills.*` channels share one
+   * `.ALL` subscription, so `orders.ALL` and `orders.BTC-USD-PERP` can be
+   * open together. Two market channels of one kind that share a market,
+   * such as `trades.ALL` and `trades.BTC-USD-PERP`, can't.
    */
   async subscribe(
     account: string,
@@ -429,7 +452,15 @@ export class SessionAccounts {
 
   /** @internal */
   createWebSocket(): WebSocketLike {
-    return this.webSocketFactory(this.wsUrl);
+    const ws = this.webSocketFactory(this.wsUrl);
+    ws.binaryType = 'arraybuffer';
+    return ws;
+  }
+
+  /** @internal A websocket message that could not be read. */
+  messageError(error: Error): void {
+    if (this.params.onMessageError != null) this.params.onMessageError(error);
+    else console.error(`Paradex websocket: ${error.message}`);
   }
 
   /** @internal */
@@ -715,14 +746,25 @@ interface RpcMessage {
   readonly params?: { readonly channel?: unknown; readonly data?: unknown };
 }
 
+/** Whether one server channel's messages could pass for the other's. */
+function conflicts(a: string, b: string): boolean {
+  return a === b || channelsOverlap(a, b);
+}
+
 /** One authenticated websocket for one account. */
 class AccountSocket {
   private ws: WebSocketLike | undefined;
   private ready: Promise<void> | undefined;
   private readonly handlers = new Map<string, Set<SubscriptionHandler>>();
-  /** Subscriptions sent on the current connection, settled or pending. */
+  /**
+   * Server subscriptions (see `subscriptionChannel`) sent on the current
+   * connection, settled or pending.
+   */
   private readonly subscribed = new Map<string, Promise<void>>();
+  /** Unsubscribed server channels whose messages may still be on the way. */
+  private readonly closing = new Map<string, Promise<void>>();
   private readonly pending = new Map<number, PendingCall>();
+  private readonly reported = new Set<string>();
   private nextId = 1;
   private reconnectAttempts = 0;
   private reconnectTimer: Timer | undefined;
@@ -740,15 +782,35 @@ class AccountSocket {
     channel: string,
     handler: SubscriptionHandler,
   ): Promise<() => void> {
+    const wire = subscriptionChannel(channel);
     let set = this.handlers.get(channel);
     if (set == null) {
+      // Binary messages don't name their channel, and the server sends one
+      // per subscription.
+      const other = [...this.handlers.keys()].find((c) =>
+        channelsOverlap(subscriptionChannel(c), wire),
+      );
+      if (other != null) {
+        throw new Error(
+          `Cannot subscribe to ${channel} together with ${other}: their messages can't be told apart. Unsubscribe from ${other} first.`,
+        );
+      }
       set = new Set();
       this.handlers.set(channel, set);
     }
     set.add(handler);
     try {
       await this.connect();
-      await this.ensureSubscribed(channel);
+      await Promise.all(
+        [...this.closing]
+          .filter(([other]) => conflicts(other, wire))
+          .map(async ([, done]) => {
+            await done;
+          }),
+      );
+      // The socket may have dropped while waiting.
+      await this.connect();
+      await this.ensureSubscribed(wire);
     } catch (error) {
       this.removeHandler(channel, handler, false);
       throw error;
@@ -796,7 +858,10 @@ class AccountSocket {
     const current = this.handlers.get(channel);
     if (current?.delete(handler) !== true || current.size > 0) return;
     this.handlers.delete(channel);
-    const wasSubscribed = this.subscribed.delete(channel);
+    const wire = subscriptionChannel(channel);
+    // Another channel may still need the server subscription.
+    if (this.wires().has(wire)) return;
+    const wasSubscribed = this.subscribed.delete(wire);
     if (this.handlers.size === 0) {
       this.owner.socketIdle(this.account, this);
     } else if (
@@ -804,8 +869,21 @@ class AccountSocket {
       wasSubscribed &&
       this.ws?.readyState === WS_OPEN
     ) {
-      this.call('unsubscribe', { channel }).catch(() => {});
+      const done: Promise<void> = this.call('unsubscribe', { channel: wire })
+        .then(
+          () => {},
+          () => {},
+        )
+        .then(() => {
+          if (this.closing.get(wire) === done) this.closing.delete(wire);
+        });
+      this.closing.set(wire, done);
     }
+  }
+
+  /** The server channels the open handlers need. */
+  private wires(): Set<string> {
+    return new Set([...this.handlers.keys()].map(subscriptionChannel));
   }
 
   private async ensureSubscribed(channel: string): Promise<void> {
@@ -832,6 +910,8 @@ class AccountSocket {
     const ws = this.owner.createWebSocket();
     this.ws = ws;
     this.subscribed.clear();
+    this.closing.clear();
+    this.reported.clear();
     this.authedToken = undefined;
     try {
       await new Promise<void>((resolve, reject) => {
@@ -879,8 +959,8 @@ class AccountSocket {
     this.reconnectTimer = undefined;
     // Every connection carries every channel, including ones a pending
     // reconnect would have restored.
-    for (const channel of this.handlers.keys()) {
-      this.ensureSubscribed(channel).catch(() => {});
+    for (const wire of this.wires()) {
+      this.ensureSubscribed(wire).catch(() => {});
     }
   }
 
@@ -903,10 +983,22 @@ class AccountSocket {
   }
 
   private onMessage(data: unknown): void {
+    const bytes = binaryFrame(data);
+    if (bytes != null && isSbeFrame(bytes)) {
+      this.onBinaryMessage(bytes);
+      return;
+    }
     let message: RpcMessage;
     try {
-      message = JSON.parse(String(data)) as RpcMessage;
+      message = JSON.parse(
+        bytes != null ? new TextDecoder().decode(bytes) : String(data),
+      ) as RpcMessage;
     } catch {
+      this.reportUnreadable(
+        typeof data === 'string' || bytes != null
+          ? 'message is not JSON'
+          : 'message is neither text nor an ArrayBuffer; the webSocketFactory must honour binaryType',
+      );
       return;
     }
     if (typeof message.id === 'number' && this.pending.has(message.id)) {
@@ -922,12 +1014,47 @@ class AccountSocket {
       void this.owner.confirmActive().catch(() => {});
       return;
     }
-    const channel = message.params?.channel;
-    if (message.method === 'subscription' && typeof channel === 'string') {
-      for (const handler of this.handlers.get(channel) ?? []) {
-        handler(message.params?.data);
-      }
+    const sent = message.params?.channel;
+    if (message.method === 'subscription' && typeof sent === 'string') {
+      const data = message.params?.data;
+      const handlers = [...this.handlers]
+        .filter(([channel]) => channelDeliversText(channel, sent, data))
+        .flatMap(([, set]) => [...set]);
+      for (const handler of handlers) handler(data);
     }
+  }
+
+  private onBinaryMessage(bytes: Uint8Array): void {
+    let message: SbeMessage | undefined;
+    try {
+      message = decodeSbe(bytes);
+    } catch (error) {
+      this.reportUnreadable(
+        error instanceof Error ? error.message : String(error),
+      );
+      return;
+    }
+    if (message == null) return;
+    const { data } = message;
+    // Copied, as a handler may subscribe or unsubscribe.
+    const handlers = [...this.handlers]
+      .filter(
+        ([channel]) =>
+          channelDelivers(channel, message) &&
+          // Not a late message of the channel this one waits on.
+          ![...this.closing.keys()].some((other) =>
+            conflicts(other, subscriptionChannel(channel)),
+          ),
+      )
+      .flatMap(([, set]) => [...set]);
+    for (const handler of handlers) handler(data);
+  }
+
+  /** Reports each kind of unreadable message once, not once a message. */
+  private reportUnreadable(reason: string): void {
+    if (this.reported.has(reason)) return;
+    this.reported.add(reason);
+    this.owner.messageError(new Error(reason));
   }
 
   private onClose(ws: WebSocketLike): void {
@@ -965,8 +1092,8 @@ class AccountSocket {
     try {
       await this.connect();
       await Promise.all(
-        [...this.handlers.keys()].map(async (channel) => {
-          await this.ensureSubscribed(channel);
+        [...this.wires()].map(async (wire) => {
+          await this.ensureSubscribed(wire);
         }),
       );
     } catch {

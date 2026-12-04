@@ -14,6 +14,7 @@ import {
   type SessionGrant,
 } from '../src/session-typed-data';
 
+import sbeFrames from './fixtures/sbe-frames.json';
 import {
   authResponder,
   LIMITS,
@@ -93,6 +94,8 @@ function setup(
     readonly route?: Route;
     readonly jwtTtl?: number;
     readonly rpcTimeoutMs?: number;
+    readonly wsUrl?: string;
+    readonly onMessageError?: (error: Error) => void;
   } = {},
 ): Harness {
   const auth = authResponder(key, options.jwtTtl);
@@ -129,6 +132,8 @@ function setup(
     transport,
     webSocketFactory: (url) => socketFactory(url),
     rpcTimeoutMs: options.rpcTimeoutMs,
+    wsUrl: options.wsUrl,
+    onMessageError: options.onMessageError,
     now: nowSeconds,
     onDropped,
   });
@@ -935,6 +940,271 @@ describe('revocation', () => {
   });
 });
 
+describe('binary messages', () => {
+  const frame = (name: string): Buffer => {
+    const found = sbeFrames.find((f) => f.name === name);
+    return Buffer.from(found?.hex ?? '', 'hex');
+  };
+
+  test('asks for them and hands them to the channel they belong to', async () => {
+    const { accounts } = setup();
+    const onOrders = jest.fn();
+    const onFills = jest.fn();
+    const onOther = jest.fn();
+    await accounts.subscribe(MAIN, 'orders.ALL', onOrders);
+    await accounts.subscribe(MAIN, 'fills.BTC-USD-PERP', onFills);
+    await accounts.subscribe(MAIN, 'fills.ETH-USD-PERP', onOther);
+    const ws = MockSocket.instances[0];
+    expect(ws?.url).toBe(
+      'wss://ws.api.testnet.paradex.trade/v1?sbeSchemaId=1&sbeSchemaVersion=3',
+    );
+    expect(ws?.binaryType).toBe('arraybuffer');
+    const order = frame('order');
+    ws?.receiveBinary(
+      order.buffer.slice(order.byteOffset, order.byteOffset + order.byteLength),
+    );
+    ws?.receiveBinary(frame('fill'));
+    expect(onOrders).toHaveBeenCalledTimes(1);
+    expect(onOrders.mock.calls[0]?.[0]).toMatchObject({
+      id: 'o-1',
+      status: 'OPEN',
+    });
+    expect(onFills).toHaveBeenCalledTimes(1);
+    expect(onFills.mock.calls[0]?.[0]).toMatchObject({
+      id: 'f-1',
+      price: '48448.76',
+    });
+    expect(onOther).not.toHaveBeenCalled();
+  });
+
+  test('keeps a wsUrl that already asks for a version', async () => {
+    const wsUrl = 'wss://h/v1?sbeSchemaId=1&sbeSchemaVersion=2';
+    const { accounts } = setup({ wsUrl });
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    expect(MockSocket.instances[0]?.url).toBe(wsUrl);
+  });
+
+  test('refuses market channels it could not tell apart', async () => {
+    const { accounts } = setup();
+    const off = await accounts.subscribe(MAIN, 'trades.ALL', jest.fn());
+    await expect(
+      accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', jest.fn()),
+    ).rejects.toThrow(/trades.BTC-USD-PERP together with trades.ALL/);
+    // The same channel twice, and another account's, are fine.
+    const second = await accounts.subscribe(MAIN, 'trades.ALL', jest.fn());
+    await accounts.subscribe(SUB, 'trades.BTC-USD-PERP', jest.fn());
+    off();
+    second();
+    await accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', jest.fn());
+  });
+
+  test('serves orders.* from one orders.ALL subscription, by market', async () => {
+    const { accounts } = setup();
+    const all = jest.fn();
+    const btc = jest.fn();
+    const eth = jest.fn();
+    const offAll = await accounts.subscribe(MAIN, 'orders.ALL', all);
+    const offBtc = await accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', btc);
+    const offEth = await accounts.subscribe(MAIN, 'orders.ETH-USD-PERP', eth);
+    const ws = MockSocket.instances[0];
+    const asks = (): unknown[] =>
+      (ws?.sent ?? [])
+        .filter((m) => m.method !== 'auth')
+        .map((m) => [m.method, (m.params as { channel?: unknown }).channel]);
+    expect(asks()).toEqual([['subscribe', 'orders.ALL']]);
+
+    ws?.receiveBinary(frame('order'));
+    expect([all, btc, eth].map((h) => h.mock.calls.length)).toEqual([1, 1, 0]);
+    // A JSON message, which names the shared channel.
+    const json = (market: string): unknown => ({
+      jsonrpc: '2.0',
+      method: 'subscription',
+      params: { channel: 'orders.ALL', data: { id: 'o', market } },
+    });
+    ws?.receive(json('ETH-USD-PERP'));
+    expect([all, btc, eth].map((h) => h.mock.calls.length)).toEqual([2, 1, 1]);
+
+    offAll();
+    offEth();
+    expect(asks()).toEqual([['subscribe', 'orders.ALL']]);
+    ws?.receive(json('BTC-USD-PERP'));
+    expect(btc).toHaveBeenCalledTimes(2);
+    expect(all).toHaveBeenCalledTimes(2);
+    offBtc();
+    // The account's socket is idle now, so it closes rather than
+    // unsubscribing.
+    expect(ws?.readyState).toBe(3);
+  });
+
+  test('unsubscribes the shared channel once no channel needs it', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    const offAll = await accounts.subscribe(MAIN, 'fills.ALL', jest.fn());
+    const offBtc = await accounts.subscribe(
+      MAIN,
+      'fills.BTC-USD-PERP',
+      jest.fn(),
+    );
+    const ws = MockSocket.instances[0];
+    offAll();
+    expect(ws?.methods().slice(-1)).toEqual(['subscribe']);
+    offBtc();
+    expect(ws?.sent.slice(-1)[0]).toMatchObject({
+      method: 'unsubscribe',
+      params: { channel: 'fills.ALL' },
+    });
+  });
+
+  test('subscribes on a new connection if the socket drops while waiting', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    const off = await accounts.subscribe(MAIN, 'trades.ALL', jest.fn());
+    const first = MockSocket.instances[0];
+    if (first != null) {
+      const respond = first.respond;
+      first.respond = (msg) =>
+        msg.method === 'unsubscribe' ? undefined : respond(msg);
+    }
+    off();
+    const handler = jest.fn();
+    const pending = accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', handler);
+    await jest.advanceTimersByTimeAsync(0);
+    // The unsubscribe never answers: the connection drops instead.
+    first?.drop();
+    await jest.advanceTimersByTimeAsync(0);
+    await pending;
+    const second = MockSocket.instances[1];
+    expect(second?.sent).toContainEqual(
+      expect.objectContaining({
+        method: 'subscribe',
+        params: { channel: 'trades.BTC-USD-PERP' },
+      }),
+    );
+    second?.receiveBinary(frame('trade'));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test('holds a channel back until the one it replaces has closed', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    const off = await accounts.subscribe(MAIN, 'fills.ALL', jest.fn());
+    const ws = MockSocket.instances[0];
+    let closed: unknown;
+    if (ws != null) {
+      const respond = ws.respond;
+      ws.respond = (msg) => {
+        if (msg.method !== 'unsubscribe') return respond(msg);
+        closed = { jsonrpc: '2.0', id: msg.id, result: {} };
+        return undefined;
+      };
+    }
+    off();
+    const handler = jest.fn();
+    const pending = accounts.subscribe(MAIN, 'fills.BTC-USD-PERP', handler);
+    await jest.advanceTimersByTimeAsync(0);
+    ws?.receiveBinary(frame('fill'));
+    expect(handler).not.toHaveBeenCalled();
+    expect(ws?.methods().slice(-1)).toEqual(['unsubscribe']);
+    ws?.receive(closed);
+    await pending;
+    expect(ws?.methods().slice(-1)).toEqual(['subscribe']);
+    ws?.receiveBinary(frame('fill'));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test('a refused unsubscribe does not hold the next channel back', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    const off = await accounts.subscribe(MAIN, 'fills.ALL', jest.fn());
+    const ws = MockSocket.instances[0];
+    if (ws != null) {
+      ws.respond = (msg) =>
+        msg.method === 'unsubscribe'
+          ? { id: msg.id, error: { code: 1, message: 'x' } }
+          : { id: msg.id, result: {} };
+    }
+    off();
+    const handler = jest.fn();
+    await accounts.subscribe(MAIN, 'fills.BTC-USD-PERP', handler);
+    ws?.receiveBinary(frame('fill'));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test('a handler may resubscribe without seeing the message again', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    let off = (): void => {};
+    let calls = 0;
+    const handler = (): void => {
+      calls++;
+      if (calls > 5) return;
+      off();
+      void accounts.subscribe(MAIN, 'orders.ALL', handler);
+    };
+    off = await accounts.subscribe(MAIN, 'orders.ALL', handler);
+    MockSocket.instances[0]?.receiveBinary(frame('order'));
+    expect(calls).toBe(1);
+  });
+
+  test('reports again on a new connection', async () => {
+    const onMessageError = jest.fn();
+    const { accounts } = setup({ onMessageError });
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    MockSocket.instances[0]?.receive('not json');
+    MockSocket.instances[0]?.drop();
+    await jest.advanceTimersByTimeAsync(2000);
+    MockSocket.instances[1]?.receive('not json');
+    expect(onMessageError).toHaveBeenCalledTimes(2);
+  });
+
+  test('reads text sent as bytes', async () => {
+    const { accounts } = setup();
+    const handler = jest.fn();
+    await accounts.subscribe(MAIN, 'transfers', handler);
+    MockSocket.instances[0]?.receiveBinary(
+      Buffer.from(
+        JSON.stringify({
+          method: 'subscription',
+          params: { channel: 'transfers', data: { id: 1 } },
+        }),
+      ),
+    );
+    expect(handler).toHaveBeenCalledWith({ id: 1 });
+  });
+
+  test('reports what it cannot read, once for each kind', async () => {
+    const onMessageError = jest.fn();
+    const { accounts } = setup({ onMessageError });
+    const handler = jest.fn();
+    await accounts.subscribe(MAIN, 'orders.ALL', handler);
+    const ws = MockSocket.instances[0];
+    const unknown = new Uint8Array([0, 0, 99, 0, 1, 0, 3, 0]);
+    ws?.receiveBinary(unknown);
+    ws?.receiveBinary(unknown);
+    ws?.receiveBinary(frame('fill').subarray(0, -1));
+    ws?.receiveBinary({ size: 3 });
+    ws?.receive('not json');
+    ws?.receiveBinary(new Uint8Array([0, 0, 40, 0, 1, 0, 3, 0]));
+    expect(onMessageError.mock.calls.map(([e]: [Error]) => e.message)).toEqual([
+      'unknown message type 99',
+      'message is too short',
+      expect.stringMatching(/must honour binaryType/),
+      'message is not JSON',
+    ]);
+    ws?.receiveBinary(frame('order'));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports to the console by default', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
+    MockSocket.instances[0]?.receive('not json');
+    expect(log).toHaveBeenCalledWith('Paradex websocket: message is not JSON');
+    log.mockRestore();
+  });
+});
+
 describe('expiry', () => {
   test('grant expiry drops every account on a timer', async () => {
     const { accounts, onDropped } = setup({
@@ -1024,7 +1294,9 @@ describe('websockets', () => {
     await accounts.subscribe(SUB, 'fills.ALL', subHandler);
     const [mainWs, subWs] = MockSocket.instances;
     expect(MockSocket.instances).toHaveLength(2);
-    expect(mainWs?.url).toBe('wss://ws.api.testnet.paradex.trade/v1');
+    expect(mainWs?.url).toBe(
+      'wss://ws.api.testnet.paradex.trade/v1?sbeSchemaId=1&sbeSchemaVersion=3',
+    );
     expect(mainWs?.methods()).toEqual(['auth', 'subscribe']);
     expect(mainWs?.sent[0]?.params).toEqual({
       bearer: await accounts.getJwt(MAIN),
@@ -1049,7 +1321,7 @@ describe('websockets', () => {
   });
 
   test('shares a channel, unsubscribes after its last handler, closes when idle', async () => {
-    const h = setup({ jwtTtl: 300 });
+    const h = setup({ jwtTtl: 300, onMessageError: jest.fn() });
     const a = jest.fn();
     const b = jest.fn();
     const offA = await h.accounts.subscribe(MAIN, 'orders.ALL', a);
