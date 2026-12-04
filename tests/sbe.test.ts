@@ -9,7 +9,10 @@ import {
 } from '../src/sbe';
 
 // Each frame was made by the Paradex websocket server's own encoder, from the
-// object in `json`: what the JSON feed sends for the same update.
+// object in `json`: what the JSON feed sends for the same update. To add or
+// regenerate frames for a new schema version, encode the same objects with
+// the server's generated codec (`common.types/sbe` in the Paradex server
+// repo) and write each one's bytes as `hex`; never edit the hex by hand.
 import frames from './fixtures/sbe-frames.json';
 
 interface Frame {
@@ -138,6 +141,25 @@ describe('decodeSbe', () => {
     const status = 8 + 8 * 8 + 8 + 32 + 8;
     frame[status] = 254;
     expect(decodeSbe(frame)?.data.status).toBe('UNKNOWN');
+  });
+
+  test('reads a fill flag the schema has no bit for as UNKNOWN', () => {
+    const bytes = bytesOf('fill transfer');
+    // The fill's flags byte; bit 7 is the schema's UNKNOWN.
+    bytes[115] = 0x80;
+    expect(decodeSbe(bytes)?.data.flags).toEqual(['UNKNOWN']);
+  });
+
+  test('keeps request_info when only one of its codes is set', () => {
+    const bytes = bytesOf('order modify');
+    // The order's request type, now UNSPECIFIED; the status stays REJECTED.
+    bytes[135] = 0;
+    expect(decodeSbe(bytes)?.data.request_info).toMatchObject({
+      status: 'REJECTED',
+      request_type: 'UNSPECIFIED',
+    });
+    bytes[134] = 0;
+    expect(decodeSbe(bytes)?.data).not.toHaveProperty('request_info');
   });
 
   test('skips control messages and refuses unknown ones', () => {

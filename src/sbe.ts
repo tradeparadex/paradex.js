@@ -121,7 +121,17 @@ const ORDER_FLAGS = [
   'TARGET_STRATEGY_VWAP',
   'MMP',
 ];
-const FILL_FLAGS = ['interactive', 'rpi', 'fastfill'];
+/** By bit. Bit 7 is set for a flag the schema has no bit for. */
+const FILL_FLAGS = [
+  'interactive',
+  'rpi',
+  'fastfill',
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  'UNKNOWN',
+];
 
 /** Reads fields in order, never past the part it was told to stop at. */
 class Reader {
@@ -192,9 +202,11 @@ class Reader {
     return names[this.u8()] ?? 'UNKNOWN';
   }
 
-  flags(names: readonly string[]): string[] {
+  flags(names: ReadonlyArray<string | undefined>): string[] {
     const bits = this.u8();
-    return names.filter((_, i) => (bits & (1 << i)) !== 0);
+    return names.filter(
+      (name, i): name is string => name != null && (bits & (1 << i)) !== 0,
+    );
   }
 
   address(): string {
@@ -533,7 +545,10 @@ function order(r: Reader): SbeMessage {
       published_at: publishedAt,
       flags,
       trigger_price: triggerPrice,
-      ...(request != null && request.request_type !== 'UNSPECIFIED'
+      // Absent only when both are UNSPECIFIED: the server sets them apart.
+      ...(request != null &&
+      (request.status !== 'UNSPECIFIED' ||
+        request.request_type !== 'UNSPECIFIED')
         ? {
             request_info: {
               id: requestId,
@@ -748,6 +763,38 @@ function channelMarket(channel: string): string | undefined {
 
 function channelBase(channel: string): string {
   return channel.split('.')[0]?.split('@')[0] ?? channel;
+}
+
+/**
+ * Account channels that take a market. The SDK subscribes to their `.ALL`
+ * channel once and filters by market itself, so `orders.ALL` and
+ * `orders.BTC-USD-PERP` can be open together.
+ */
+const SHARED_BASES = new Set(['orders', 'fills']);
+
+/** The channel the server is asked for to serve `channel`. */
+export function subscriptionChannel(channel: string): string {
+  const base = channelBase(channel);
+  return SHARED_BASES.has(base) ? `${base}.ALL` : channel;
+}
+
+/**
+ * Whether a text message the server sent on `sent` is one that `channel`
+ * delivers: the same channel, or the shared `.ALL` channel serving it with
+ * a matching market.
+ */
+export function channelDeliversText(
+  channel: string,
+  sent: string,
+  data: unknown,
+): boolean {
+  if (channel === sent) return true;
+  if (subscriptionChannel(channel) !== sent) return false;
+  const market = channelMarket(channel);
+  return (
+    market == null ||
+    (data as { market?: unknown } | null | undefined)?.market === market
+  );
 }
 
 /** Whether `message` is one that `channel` delivers. */

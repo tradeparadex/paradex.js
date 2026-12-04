@@ -968,18 +968,104 @@ describe('binary messages', () => {
     expect(MockSocket.instances[0]?.url).toBe(wsUrl);
   });
 
-  test('refuses channels it could not tell apart', async () => {
+  test('refuses market channels it could not tell apart', async () => {
     const { accounts } = setup();
-    const off = await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
+    const off = await accounts.subscribe(MAIN, 'trades.ALL', jest.fn());
     await expect(
-      accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', jest.fn()),
-    ).rejects.toThrow(/orders.BTC-USD-PERP together with orders.ALL/);
+      accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', jest.fn()),
+    ).rejects.toThrow(/trades.BTC-USD-PERP together with trades.ALL/);
     // The same channel twice, and another account's, are fine.
-    const second = await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
-    await accounts.subscribe(SUB, 'orders.BTC-USD-PERP', jest.fn());
+    const second = await accounts.subscribe(MAIN, 'trades.ALL', jest.fn());
+    await accounts.subscribe(SUB, 'trades.BTC-USD-PERP', jest.fn());
     off();
     second();
-    await accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', jest.fn());
+    await accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', jest.fn());
+  });
+
+  test('serves orders.* from one orders.ALL subscription, by market', async () => {
+    const { accounts } = setup();
+    const all = jest.fn();
+    const btc = jest.fn();
+    const eth = jest.fn();
+    const offAll = await accounts.subscribe(MAIN, 'orders.ALL', all);
+    const offBtc = await accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', btc);
+    const offEth = await accounts.subscribe(MAIN, 'orders.ETH-USD-PERP', eth);
+    const ws = MockSocket.instances[0];
+    const asks = (): unknown[] =>
+      (ws?.sent ?? [])
+        .filter((m) => m.method !== 'auth')
+        .map((m) => [m.method, (m.params as { channel?: unknown }).channel]);
+    expect(asks()).toEqual([['subscribe', 'orders.ALL']]);
+
+    ws?.receiveBinary(frame('order'));
+    expect([all, btc, eth].map((h) => h.mock.calls.length)).toEqual([1, 1, 0]);
+    // A JSON message, which names the shared channel.
+    const json = (market: string): unknown => ({
+      jsonrpc: '2.0',
+      method: 'subscription',
+      params: { channel: 'orders.ALL', data: { id: 'o', market } },
+    });
+    ws?.receive(json('ETH-USD-PERP'));
+    expect([all, btc, eth].map((h) => h.mock.calls.length)).toEqual([2, 1, 1]);
+
+    offAll();
+    offEth();
+    expect(asks()).toEqual([['subscribe', 'orders.ALL']]);
+    ws?.receive(json('BTC-USD-PERP'));
+    expect(btc).toHaveBeenCalledTimes(2);
+    expect(all).toHaveBeenCalledTimes(2);
+    offBtc();
+    // The account's socket is idle now, so it closes rather than
+    // unsubscribing.
+    expect(ws?.readyState).toBe(3);
+  });
+
+  test('unsubscribes the shared channel once no channel needs it', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    const offAll = await accounts.subscribe(MAIN, 'fills.ALL', jest.fn());
+    const offBtc = await accounts.subscribe(
+      MAIN,
+      'fills.BTC-USD-PERP',
+      jest.fn(),
+    );
+    const ws = MockSocket.instances[0];
+    offAll();
+    expect(ws?.methods().slice(-1)).toEqual(['subscribe']);
+    offBtc();
+    expect(ws?.sent.slice(-1)[0]).toMatchObject({
+      method: 'unsubscribe',
+      params: { channel: 'fills.ALL' },
+    });
+  });
+
+  test('subscribes on a new connection if the socket drops while waiting', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'account', jest.fn());
+    const off = await accounts.subscribe(MAIN, 'trades.ALL', jest.fn());
+    const first = MockSocket.instances[0];
+    if (first != null) {
+      const respond = first.respond;
+      first.respond = (msg) =>
+        msg.method === 'unsubscribe' ? undefined : respond(msg);
+    }
+    off();
+    const handler = jest.fn();
+    const pending = accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', handler);
+    await jest.advanceTimersByTimeAsync(0);
+    // The unsubscribe never answers: the connection drops instead.
+    first?.drop();
+    await jest.advanceTimersByTimeAsync(0);
+    await pending;
+    const second = MockSocket.instances[1];
+    expect(second?.sent).toContainEqual(
+      expect.objectContaining({
+        method: 'subscribe',
+        params: { channel: 'trades.BTC-USD-PERP' },
+      }),
+    );
+    second?.receiveBinary(frame('trade'));
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   test('holds a channel back until the one it replaces has closed', async () => {

@@ -3,9 +3,11 @@ import BigNumber from 'bignumber.js';
 import {
   binaryFrame,
   channelDelivers,
+  channelDeliversText,
   channelsOverlap,
   decodeSbe,
   isSbeFrame,
+  subscriptionChannel,
   withSbeParams,
   type SbeMessage,
 } from './sbe.js';
@@ -740,14 +742,22 @@ interface RpcMessage {
   readonly params?: { readonly channel?: unknown; readonly data?: unknown };
 }
 
+/** Whether one server channel's messages could pass for the other's. */
+function conflicts(a: string, b: string): boolean {
+  return a === b || channelsOverlap(a, b);
+}
+
 /** One authenticated websocket for one account. */
 class AccountSocket {
   private ws: WebSocketLike | undefined;
   private ready: Promise<void> | undefined;
   private readonly handlers = new Map<string, Set<SubscriptionHandler>>();
-  /** Subscriptions sent on the current connection, settled or pending. */
+  /**
+   * Server subscriptions (see `subscriptionChannel`) sent on the current
+   * connection, settled or pending.
+   */
   private readonly subscribed = new Map<string, Promise<void>>();
-  /** Unsubscribed channels whose messages may still be on the way. */
+  /** Unsubscribed server channels whose messages may still be on the way. */
   private readonly closing = new Map<string, Promise<void>>();
   private readonly pending = new Map<number, PendingCall>();
   private readonly reported = new Set<string>();
@@ -768,12 +778,13 @@ class AccountSocket {
     channel: string,
     handler: SubscriptionHandler,
   ): Promise<() => void> {
+    const wire = subscriptionChannel(channel);
     let set = this.handlers.get(channel);
     if (set == null) {
       // Binary messages don't name their channel, and the server sends one
       // per subscription.
       const other = [...this.handlers.keys()].find((c) =>
-        channelsOverlap(c, channel),
+        channelsOverlap(subscriptionChannel(c), wire),
       );
       if (other != null) {
         throw new Error(
@@ -788,13 +799,14 @@ class AccountSocket {
       await this.connect();
       await Promise.all(
         [...this.closing]
-          .filter(([other]) => channelsOverlap(other, channel))
+          .filter(([other]) => conflicts(other, wire))
           .map(async ([, done]) => {
             await done;
           }),
       );
+      // The socket may have dropped while waiting.
       await this.connect();
-      await this.ensureSubscribed(channel);
+      await this.ensureSubscribed(wire);
     } catch (error) {
       this.removeHandler(channel, handler, false);
       throw error;
@@ -842,7 +854,10 @@ class AccountSocket {
     const current = this.handlers.get(channel);
     if (current?.delete(handler) !== true || current.size > 0) return;
     this.handlers.delete(channel);
-    const wasSubscribed = this.subscribed.delete(channel);
+    const wire = subscriptionChannel(channel);
+    // Another channel may still need the server subscription.
+    if (this.wires().has(wire)) return;
+    const wasSubscribed = this.subscribed.delete(wire);
     if (this.handlers.size === 0) {
       this.owner.socketIdle(this.account, this);
     } else if (
@@ -850,16 +865,21 @@ class AccountSocket {
       wasSubscribed &&
       this.ws?.readyState === WS_OPEN
     ) {
-      const done: Promise<void> = this.call('unsubscribe', { channel })
+      const done: Promise<void> = this.call('unsubscribe', { channel: wire })
         .then(
           () => {},
           () => {},
         )
         .then(() => {
-          if (this.closing.get(channel) === done) this.closing.delete(channel);
+          if (this.closing.get(wire) === done) this.closing.delete(wire);
         });
-      this.closing.set(channel, done);
+      this.closing.set(wire, done);
     }
+  }
+
+  /** The server channels the open handlers need. */
+  private wires(): Set<string> {
+    return new Set([...this.handlers.keys()].map(subscriptionChannel));
   }
 
   private async ensureSubscribed(channel: string): Promise<void> {
@@ -935,8 +955,8 @@ class AccountSocket {
     this.reconnectTimer = undefined;
     // Every connection carries every channel, including ones a pending
     // reconnect would have restored.
-    for (const channel of this.handlers.keys()) {
-      this.ensureSubscribed(channel).catch(() => {});
+    for (const wire of this.wires()) {
+      this.ensureSubscribed(wire).catch(() => {});
     }
   }
 
@@ -990,11 +1010,13 @@ class AccountSocket {
       void this.owner.confirmActive().catch(() => {});
       return;
     }
-    const channel = message.params?.channel;
-    if (message.method === 'subscription' && typeof channel === 'string') {
-      for (const handler of this.handlers.get(channel) ?? []) {
-        handler(message.params?.data);
-      }
+    const sent = message.params?.channel;
+    if (message.method === 'subscription' && typeof sent === 'string') {
+      const data = message.params?.data;
+      const handlers = [...this.handlers]
+        .filter(([channel]) => channelDeliversText(channel, sent, data))
+        .flatMap(([, set]) => [...set]);
+      for (const handler of handlers) handler(data);
     }
   }
 
@@ -1017,7 +1039,7 @@ class AccountSocket {
           channelDelivers(channel, message) &&
           // Not a late message of the channel this one waits on.
           ![...this.closing.keys()].some((other) =>
-            channelsOverlap(other, channel),
+            conflicts(other, subscriptionChannel(channel)),
           ),
       )
       .flatMap(([, set]) => [...set]);
@@ -1066,8 +1088,8 @@ class AccountSocket {
     try {
       await this.connect();
       await Promise.all(
-        [...this.handlers.keys()].map(async (channel) => {
-          await this.ensureSubscribed(channel);
+        [...this.wires()].map(async (wire) => {
+          await this.ensureSubscribed(wire);
         }),
       );
     } catch {

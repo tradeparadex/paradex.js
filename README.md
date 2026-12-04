@@ -456,7 +456,7 @@ Handlers get objects in the JSON feed's shape (`orders.*`, `fills.*`, `positions
 
 - Some fields are not in the binary messages: a fill's `builder`, `builder_fee`, `builder_fee_rate`, `remaining_size` and `leverage`; an order's `builder`, `builder_fee_rate` and `timestamp`; a position's `id`, `created_at`, `closed_at`, `average_exit_price` and `realized_positional_funding_pnl`; an account's `withdrawal_lock`, `withdrawal_lock_rejection` and `resync_pause_until`; a market summary's `rolling_details` and deprecated top-level `delta`; and a trade's `block_id`. Read them from the REST API, for example `listFills`.
 - Some values differ from the JSON feed: one the messages have no code for reads `UNKNOWN`, `flags` is `[]` rather than `null` when there are none, `funding_data` rates are cut to 8 decimal places, a market summary's `total_volume` stops at 92233720368.54775807, and a funding rate comparison's `last_updated_at` is in milliseconds.
-- Two channels of one kind that share a market, such as `orders.ALL` and `orders.BTC-USD-PERP`, can't be open on one account at once; the second `subscribe` throws.
+- `orders.*` and `fills.*` are served from one `.ALL` subscription per account, filtered by market, so `orders.ALL` and `orders.BTC-USD-PERP` can be open together. Two market channels of one kind that share a market, such as `trades.ALL` and `trades.BTC-USD-PERP`, can't be open on one account at once; the second `subscribe` throws.
 - The SDK asks for schema version 3. For a server that offers less, pass a `wsUrl` with its own `sbeSchemaId` and `sbeSchemaVersion`.
 - A custom `webSocketFactory` must return a socket that honours `binaryType = 'arraybuffer'`.
 - A message that can't be read goes to `onMessageError`, or `console.error`.
