@@ -557,6 +557,19 @@ describe('REST routing', () => {
     );
     // The server refuses a market order that sends a price.
     expect(order).not.toHaveProperty('price');
+    // Signed with price 0, whatever price the caller passed.
+    const typedData = buildOrderTypedData(
+      PARADEX_CHAIN,
+      { market: 'ETH-USD-PERP', side: 'SELL', type: 'MARKET', size: '1' },
+      Number(order.signature_timestamp),
+    );
+    expect(
+      verifyStark(
+        key.publicKey,
+        Starknet.typedData.getMessageHash(typedData, MAIN),
+        JSON.parse(String(order.signature)) as string[],
+      ),
+    ).toBe(true);
     expect(order.instruction).toBe('IOC');
     expect(order.flags).toBeUndefined();
     const cancel = calls.find((r) => r.method === 'DELETE');
