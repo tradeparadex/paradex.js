@@ -502,8 +502,10 @@ export class BuilderApp {
   }
 
   /**
-   * Turns on RFQ trading for the user's account, which a session's RFQ
-   * orders need: without it they are refused with `RFQ_NOT_ENABLED`. It
+   * Turns on RFQ trading for the user's account: until then its RFQ calls
+   * are refused with `RFQ_NOT_ENABLED`. A session's RFQ calls also need
+   * `trade:rfq` in its grant and Paradex allowing RFQ for the builder's
+   * sessions; this call does neither. It
    * provisions the account on Paradigm, the RFQ venue, and registers a
    * Paradigm delegation subkey on the account, which counts against its
    * subkey limit. Needs the owner's login, as {@link listApprovals}; a

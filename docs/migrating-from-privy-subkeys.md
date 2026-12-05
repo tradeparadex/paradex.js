@@ -87,8 +87,11 @@ same flow asks the user to sign a subkey registration.
 
 ## Things to know
 
-- **Enabling RFQ.** Before a session can trade RFQs, the account owner
-  enables RFQ once with `app.enableRfq()` (or in the Paradex app). It
+- **Enabling RFQ.** RFQ calls on an account are refused with
+  `RFQ_NOT_ENABLED` until the account owner enables RFQ once with
+  `app.enableRfq()` (or in the Paradex app). That turns RFQ on for the
+  account only: a session's RFQ calls also need `trade:rfq` in its grant
+  and Paradex allowing RFQ for your builder's sessions. `enableRfq()`
   provisions the account on Paradigm, the RFQ venue, and registers a
   Paradigm delegation subkey on the account. That subkey is not one of the
   Privy subkeys you are replacing: it signs the account's RFQ trades, it

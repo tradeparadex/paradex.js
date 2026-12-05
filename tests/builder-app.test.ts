@@ -445,6 +445,7 @@ describe('approvals', () => {
     );
     const error: unknown = await app.listApprovals().catch((e: unknown) => e);
     expect(describeApiError(error).code).toBe('OWNER_LOGIN_NEEDS_PARADEX_APP');
+    expect((error as Error).message).toMatch(/Listing and revoking approvals/);
     await expect(app.revokeApproval()).rejects.toBeInstanceOf(BuilderAppError);
     expect(requests('POST', '/v2/auth')).toHaveLength(0);
 
