@@ -137,6 +137,7 @@ export type {
   BuilderOrder,
   BuilderWithdrawParams,
   EstimateBuilderFeeParams,
+  EnableRfqOptions,
   OpenBuilderSessionOptions,
 } from './builder-app.js';
 export type { OnboardOptions } from './owner-auth.js';
@@ -176,6 +177,8 @@ export type {
   BuilderStatsWindow,
   ListBuilderApprovalsOptions,
 } from './builder-codes.js';
+export { RfqClient } from './rfq.js';
+export type { RfqClientParams, RfqEnableResult } from './rfq.js';
 export { DeterminismGuardError, isContractCode } from './determinism-guard.js';
 export { SessionAccounts } from './session-accounts.js';
 export {

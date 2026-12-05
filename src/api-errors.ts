@@ -59,7 +59,15 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   },
   RFQ_NOT_ENABLED: {
     retryable: false,
-    hint: 'RFQ is not enabled for this account. The owner enables it in the Paradex app.',
+    hint: 'RFQ is not enabled for this account. The owner enables it with BuilderApp.enableRfq() or in the Paradex app.',
+  },
+  TOKEN_LIMIT_REACHED: {
+    retryable: false,
+    hint: 'The account has too many subkeys or tokens; revoke one and try again.',
+  },
+  SUBKEY_REVOKED: {
+    retryable: false,
+    hint: "The account's RFQ delegation subkey was revoked; contact Paradex support to restore RFQ access.",
   },
   INVALID_GRANT: {
     retryable: false,
@@ -162,7 +170,7 @@ const BUILDER_APP_HELP: Partial<Record<BuilderAppErrorCode, string>> = {
   STARK_OWNED_ACCOUNT:
     "This wallet's Paradex account can't trade through builder apps yet; the user can keep using it in the Paradex app.",
   OWNER_LOGIN_NEEDS_PARADEX_APP:
-    'Listing and revoking builder approvals with an injected wallet needs the Paradex app: link the user to Paradex settings, Builder approvals.',
+    'Listing and revoking builder approvals, and enabling RFQ, with an injected wallet need the Paradex app: link the user to Paradex settings, Builder approvals, or have them enable RFQ there.',
 };
 
 /**

@@ -13,6 +13,7 @@ import type { WithdrawResult } from './client.js';
 import { fetchConfig, type ParadexConfig } from './config.js';
 import { EvmOwnerClient, starkgateWithdrawCall } from './evm-owner-client.js';
 import { OwnerAuth, type OnboardOptions } from './owner-auth.js';
+import { RfqClient, type RfqEnableResult } from './rfq.js';
 import {
   fetchGrantState,
   SessionAccounts,
@@ -81,6 +82,10 @@ export const SIWE_DOMAINS: Readonly<Record<BuilderAppEnvironment, string>> = {
   nightly: 'app.nightly.paradex.trade',
 };
 
+const APPROVALS_LOGIN = 'approvals';
+const RFQ_LOGIN = 'rfq';
+type OwnerLoginPurpose = typeof APPROVALS_LOGIN | typeof RFQ_LOGIN;
+
 export interface BuilderAppParams {
   readonly environment: BuilderAppEnvironment;
   readonly wallet: ParadexWallet;
@@ -102,8 +107,8 @@ export interface BuilderAppParams {
   /** Defaults to {@link SIWE_DOMAINS}. */
   readonly siweDomain?: string;
   /**
-   * Lets {@link BuilderApp.listApprovals} and
-   * {@link BuilderApp.revokeApproval} run with an injected wallet. Off by
+   * Lets {@link BuilderApp.listApprovals}, {@link BuilderApp.revokeApproval}
+   * and {@link BuilderApp.enableRfq} run with an injected wallet. Off by
    * default: they need a Sign-In with Ethereum message naming the Paradex
    * app, which MetaMask and other injected wallets flag as another site.
    * Teaching users to click through that warning helps phishing pages, so
@@ -131,6 +136,14 @@ export interface OpenBuilderSessionOptions {
   readonly label?: string;
   /** Called once if the session is revoked or expires. */
   readonly onDropped?: (reason: SessionGrantError) => void;
+}
+
+export interface EnableRfqOptions {
+  /**
+   * The account to enable: the user's main account by default, or one of
+   * their EVM sub-accounts.
+   */
+  readonly account?: string;
 }
 
 export interface ApproveBuilderOptions {
@@ -223,6 +236,7 @@ export class BuilderApp {
   private readonly connector: SessionConnector;
   private readonly ownerAuth: OwnerAuth;
   private readonly codes: BuilderCodesClient;
+  private readonly rfq: RfqClient;
   private withdrawClient: Promise<EvmOwnerClient> | undefined;
 
   private constructor(
@@ -264,6 +278,11 @@ export class BuilderApp {
       ...(params.now != null ? { now: params.now } : {}),
     });
     this.codes = new BuilderCodesClient({
+      environment: sessionEnvironment(params.environment),
+      apiUrl: this.apiUrl,
+      transport: this.transport,
+    });
+    this.rfq = new RfqClient({
       environment: sessionEnvironment(params.environment),
       apiUrl: this.apiUrl,
       transport: this.transport,
@@ -463,7 +482,10 @@ export class BuilderApp {
   async listApprovals(
     options: { readonly includeInactive?: boolean } = {},
   ): Promise<BuilderApprovalRecord[]> {
-    return await this.codes.listApprovals(await this.ownerLogin(), options);
+    return await this.codes.listApprovals(
+      await this.ownerLogin(APPROVALS_LOGIN),
+      options,
+    );
   }
 
   /**
@@ -477,7 +499,7 @@ export class BuilderApp {
    */
   async revokeApproval(builderAccount?: string): Promise<void> {
     await this.codes.revokeApproval(
-      await this.ownerLogin(),
+      await this.ownerLogin(APPROVALS_LOGIN),
       builderAccount ?? this.builder.account,
     );
   }
@@ -492,9 +514,32 @@ export class BuilderApp {
   }
 
   /**
-   * Whether {@link listApprovals} and {@link revokeApproval} work here
-   * without sending the user to the Paradex app: false for an injected
-   * wallet unless `allowCrossSiteOwnerLogin` is set.
+   * Turns on RFQ trading for the user's account: until then its RFQ calls
+   * are refused with `RFQ_NOT_ENABLED`. A session's RFQ calls also need
+   * `trade:rfq` in its grant and Paradex allowing RFQ for the builder's
+   * sessions; this call does neither. It
+   * provisions the account on Paradigm, the RFQ venue, and registers a
+   * Paradigm delegation subkey on the account, which counts against its
+   * subkey limit. Needs the owner's login, as {@link listApprovals}; a
+   * session cannot enable RFQ. RFQ is enabled per account: pass
+   * `account` to enable one of the user's EVM sub-accounts, which takes
+   * its own owner login. Safe to call again: an enabled account gets the
+   * same state back. It can take up to 30 s; a slow call ends as a
+   * retryable 503 `SERVICE_UNAVAILABLE`, and calling again resumes it.
+   */
+  async enableRfq(options: EnableRfqOptions = {}): Promise<RfqEnableResult> {
+    const account =
+      options.account != null
+        ? canonicalFelt(options.account)
+        : this.accountState.address;
+    return await this.rfq.enable(await this.ownerLogin(RFQ_LOGIN, account));
+  }
+
+  /**
+   * Whether {@link listApprovals}, {@link revokeApproval} and
+   * {@link enableRfq} work here without sending the user to the Paradex
+   * app: false for an injected wallet unless `allowCrossSiteOwnerLogin` is
+   * set.
    */
   get canManageApprovals(): boolean {
     return (
@@ -503,14 +548,19 @@ export class BuilderApp {
     );
   }
 
-  private async ownerLogin(): Promise<string> {
+  private async ownerLogin(
+    purpose: OwnerLoginPurpose,
+    account: string = this.accountState.address,
+  ): Promise<string> {
     if (!this.canManageApprovals) {
       throw new BuilderAppError(
         'OWNER_LOGIN_NEEDS_PARADEX_APP',
-        `Listing and revoking approvals with an injected wallet signs in to the Paradex app, which the wallet flags as another site. Link the user to ${this.approvalsSettingsUrl}, or set allowCrossSiteOwnerLogin.`,
+        purpose === APPROVALS_LOGIN
+          ? `Listing and revoking approvals with an injected wallet signs in to the Paradex app, which the wallet flags as another site. Link the user to ${this.approvalsSettingsUrl}, or set allowCrossSiteOwnerLogin.`
+          : `Enabling RFQ with an injected wallet signs in to the Paradex app, which the wallet flags as another site. Have the user enable RFQ in the Paradex app (${SIWE_DOMAINS[this.params.environment]}), or set allowCrossSiteOwnerLogin.`,
       );
     }
-    return await this.ownerAuth.login(this.accountState.address);
+    return await this.ownerAuth.login(account);
   }
 
   /**

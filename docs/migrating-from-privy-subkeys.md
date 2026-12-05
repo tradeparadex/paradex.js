@@ -82,9 +82,28 @@ same flow asks the user to sign a subkey registration.
    - `BUILDER_NOT_APPROVED` (403): no live approval, or the session's grant names another builder.
    - `INVALID_REQUEST_PARAMETER` (400): the hint gives the reason and `error.data` the field, such as a fee over the market's cap.
    - `ONBOARDING_RATE_LIMITED` (429) and `INSUFFICIENT_MIN_CHAIN_BALANCE` (400) when opening an account. A Privy wallet's access token skips the balance check for verified users.
-   - `RFQ_NOT_ENABLED` (403): RFQ is not enabled for the account. Sessions do not carry builder fees on RFQ at launch.
+   - `RFQ_NOT_ENABLED` (403): RFQ is not enabled for the account. The owner enables it once with `app.enableRfq()`, below. Sessions do not carry builder fees on RFQ at launch.
+   - `TOKEN_LIMIT_REACHED` (400) from `app.enableRfq()`: the account has no room for the Paradigm delegation subkey. The user revokes a subkey, then you call it again.
 
 ## Things to know
+
+- **Enabling RFQ.** RFQ calls on an account are refused with
+  `RFQ_NOT_ENABLED` until the account owner enables RFQ once with
+  `app.enableRfq()` (or in the Paradex app). That turns RFQ on for the
+  account only: a session's RFQ calls also need `trade:rfq` in its grant
+  and Paradex allowing RFQ for your builder's sessions. `enableRfq()`
+  provisions the account on Paradigm, the RFQ venue, and registers a
+  Paradigm delegation subkey on the account. That subkey is not one of the
+  Privy subkeys you are replacing: it signs the account's RFQ trades, it
+  counts against the account's subkey limit, and revoking it turns RFQ off
+  until the owner enables it again. Revoke the old Privy subkeys first if
+  the account is near its limit. The call needs the owner login below,
+  since a session cannot enable RFQ, and it is idempotent: on an enabled
+  account it returns the same state, so it is safe to call whenever an RFQ
+  order is refused with `RFQ_NOT_ENABLED`. RFQ is enabled per account,
+  so pass a sub-account as `app.enableRfq({ account })`. It can take up
+  to 30 s; a slow call ends as a retryable 503 `SERVICE_UNAVAILABLE`, and
+  calling again resumes it.
 
 - **Ending a session keeps the approval.** `session.revoke()` does not end
   the builder approval the session's grant carried; it stays active until it
@@ -95,18 +114,20 @@ same flow asks the user to sign a subkey registration.
   your builder on every device, including your page's own, and cancels
   resting orders naming it.
 
-- **Owner login prompt.** `listApprovals()` and `revokeApproval()` need the
+- **Owner login prompt.** `listApprovals()`, `revokeApproval()` and
+  `enableRfq()` need the
   owner's own login: a Sign-In with Ethereum message naming the Paradex app
   (for example `app.testnet.paradex.trade`). Privy's embedded wallet signs
   it with no domain warning (behind its usual confirmation, unless the app
   turned that off). An
   injected wallet such as MetaMask warns that the message is for another
-  site than yours, so with an injected wallet the two calls throw
+  site than yours, so with an injected wallet the three calls throw
   `OWNER_LOGIN_NEEDS_PARADEX_APP`. Check `app.canManageApprovals` and link
   those users to `app.approvalsSettingsUrl` (Paradex settings, Builder
-  approvals), which lists and revokes approvals with no warning. Nothing
-  else in the flow needs this login, and the two calls keep their
-  signatures if the SDK later moves them to the session's token.
+  approvals), which lists and revokes approvals with no warning, or have
+  them enable RFQ in the Paradex app. Nothing else in the flow needs this
+  login, and the approval calls keep their signatures if the SDK later
+  moves them to the session's token.
 - **Classic accounts.** A wallet whose Paradex account is Stark-owned
   (opened before one-signature login) can't use a builder app:
   `BuilderApp.connect` throws `STARK_OWNED_ACCOUNT`. Those users keep

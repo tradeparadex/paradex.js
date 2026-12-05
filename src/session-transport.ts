@@ -129,8 +129,10 @@ export type KnownSessionApiErrorCode =
   | 'BUILDER_NOT_APPROVED'
   | 'BUILDER_FEE_RATE_OVER_APPROVAL'
   | 'BUILDER_NOT_ONBOARDED'
-  // RFQ
+  // RFQ, and enabling it (POST /v1/account/paradigm/enable)
   | 'RFQ_NOT_ENABLED'
+  | 'TOKEN_LIMIT_REACHED'
+  | 'SUBKEY_REVOKED'
   // Orders
   | 'VALIDATION_ERROR'
   | 'ORDER_ID_NOT_FOUND'
