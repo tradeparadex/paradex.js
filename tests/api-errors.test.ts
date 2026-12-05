@@ -114,6 +114,36 @@ test('isApiErrorCode matches on the code, and the error keeps field data', () =>
   expect(error.data).toEqual({ builder_fee_rate: 'over the market cap' });
 });
 
+test('the hint adds a reason only where it names what is wrong', () => {
+  expect(
+    describeApiError(
+      new SessionApiError(403, { error: 'RFQ_NOT_ENABLED', message: 'm' }),
+    ).hint,
+  ).not.toMatch(/Reason/);
+  expect(
+    describeApiError(new BuilderAppError('STARK_OWNED_ACCOUNT', 'x')).hint,
+  ).not.toMatch(/Reason/);
+  // The server's own fee refusal names the approved rate.
+  expect(
+    describeApiError(
+      new SessionApiError(400, {
+        error: 'BUILDER_FEE_RATE_OVER_APPROVAL',
+        message: 'builder fee rate 0.002 above approved 0.001',
+      }),
+    ).hint,
+  ).toMatch(/Reason: builder fee rate 0.002 above approved 0.001$/);
+  // An unparseable request names the field in its message.
+  expect(
+    describeApiError(
+      new SessionApiError(400, {
+        error: 'INVALID_REQUEST_PARAMETER',
+        message: 'price must be a string',
+        data: { param: 'price', expected: 'string', got: 'number' },
+      }),
+    ).hint,
+  ).toMatch(/Reason: price must be a string$/);
+});
+
 test('isApiErrorCode matches every code describeApiError reports', () => {
   const errors = [
     new WalletRejectedError({}),
@@ -170,6 +200,14 @@ test('isApiErrorCode narrows to the classes that raise the code', () => {
   const status = (e: SessionApiError): number =>
     isApiErrorCode(e, 'RFQ_NOT_ENABLED') ? 0 : e.status;
   expect(status(new SessionApiError(400, 'bad'))).toBe(400);
+
+  // A false answer keeps a narrowed class too.
+  const m = (e: TypeError): string =>
+    isApiErrorCode(e, 'NETWORK_ERROR') ? '' : e.message;
+  expect(m(new TypeError('boom'))).toBe('boom');
+  const s = (e: SessionApiError): number =>
+    isApiErrorCode(e, 'HTTP_502') ? 0 : e.status;
+  expect(s(new SessionApiError(400, 'bad'))).toBe(400);
 
   // A code that says nothing about the class drops no type when false.
   const message = (e: unknown, code: string): string => {

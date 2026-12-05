@@ -43,6 +43,7 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   BUILDER_FEE_RATE_OVER_APPROVAL: {
     retryable: false,
     hint: "The order's builder fee rate is above the rate the user approved.",
+    detail: true,
   },
   BUILDER_NOT_ONBOARDED: {
     retryable: false,
@@ -262,8 +263,13 @@ function withReason(hint: string, error: SessionApiError): string {
       `${field}: ${typeof why === 'string' ? why : JSON.stringify(why)}`,
   );
   const message = (error.body as { message?: unknown } | null)?.message;
+  // A request the server could not parse names the field in `message`;
+  // its data is only `{ param, expected, got }`.
+  const bindError =
+    typeof message === 'string' &&
+    ['param', 'expected', 'got'].every((key) => key in (error.data ?? {}));
   const reason =
-    fields.length > 0
+    fields.length > 0 && !bindError
       ? fields.join('; ')
       : typeof message === 'string'
         ? message
