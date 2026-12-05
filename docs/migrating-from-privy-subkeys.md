@@ -80,7 +80,7 @@ same flow asks the user to sign a subkey registration.
    to expect at launch:
    - `BUILDER_CODES_NOT_ENABLED` (403): Builder Codes is not on for the account yet.
    - `BUILDER_NOT_APPROVED` (403): no live approval, or the session's grant names another builder.
-   - `INVALID_REQUEST_PARAMETER` (400): see `error.data` for the field, such as a fee over the market's cap.
+   - `INVALID_REQUEST_PARAMETER` (400): the hint gives the reason and `error.data` the field, such as a fee over the market's cap.
    - `ONBOARDING_RATE_LIMITED` (429) and `INSUFFICIENT_MIN_CHAIN_BALANCE` (400) when opening an account. A Privy wallet's access token skips the balance check for verified users.
    - `RFQ_NOT_ENABLED` (403): RFQ is not enabled for the account. Sessions do not carry builder fees on RFQ at launch.
 
