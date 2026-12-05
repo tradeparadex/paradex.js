@@ -411,6 +411,22 @@ describe('sessions', () => {
     expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
   });
 
+  test('never restores a stored session without trade', async () => {
+    const { app, storage } = await setup();
+    await app.openSession({ scopes: ['trade', 'trade:rfq'] });
+    // openSession refuses such a grant, but storage may hold one written
+    // by other code.
+    for (const record of await storage.list()) {
+      if (record.grant == null) continue;
+      await storage.put({
+        ...record,
+        grant: { ...record.grant, scopes: ['trade:rfq'] },
+      });
+    }
+    expect(await app.restoreSession()).toBeUndefined();
+    expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
+  });
+
   test.each([
     [['trade:rfq'], 'INVALID_FIELD'],
     [['trade', 'trade:block'], 'SCOPE_NOT_ALLOWED'],
