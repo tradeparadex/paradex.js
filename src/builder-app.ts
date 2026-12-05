@@ -470,7 +470,9 @@ export class BuilderApp {
    * Revokes the account's approval of a builder (the app's by default).
    * New orders naming it are refused at once and resting ones are
    * cancelled. It also revokes every session of the account that names the
-   * builder, on every device, including this page's own. Needs the owner's
+   * builder, on every device, including this page's own: its
+   * {@link BuilderSession} keeps its key until its next request is refused,
+   * then the SDK drops it and calls `onDropped`. Needs the owner's
    * login, as {@link listApprovals}.
    */
   async revokeApproval(builderAccount?: string): Promise<void> {
@@ -729,7 +731,8 @@ export class BuilderSession {
    *
    * The builder approval the grant carried stays active until it expires
    * (by default, when the last of the sessions that carried it would have
-   * expired). To end it too, call
+   * expired, unless {@link BuilderApp.approveBuilder} gave it its own
+   * expiry). To end it too, call
    * {@link BuilderApp.revokeApproval}, which also revokes the account's
    * sessions naming the builder and cancels resting orders naming it. With
    * an injected wallet, link to {@link BuilderApp.approvalsSettingsUrl}
