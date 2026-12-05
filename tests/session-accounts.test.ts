@@ -1088,6 +1088,18 @@ describe('binary messages', () => {
     expect(onAccount).toHaveBeenCalledTimes(1);
   });
 
+  test('hands a market channel no JSON message of its .ALL channel', async () => {
+    const { accounts } = setup();
+    const onBtc = jest.fn();
+    await accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', onBtc);
+    MockSocket.instances[0]?.receive({
+      jsonrpc: '2.0',
+      method: 'subscription',
+      params: { channel: 'trades.ALL', data: { market: 'BTC-USD-PERP' } },
+    });
+    expect(onBtc).not.toHaveBeenCalled();
+  });
+
   test('subscribes on a new connection if the socket drops while waiting', async () => {
     const { accounts } = setup();
     await accounts.subscribe(MAIN, 'account', jest.fn());
