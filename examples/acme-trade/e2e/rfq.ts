@@ -267,6 +267,17 @@ async function withBuilder(): Promise<void> {
         'blocked',
         `No maker quote in ${QUOTE_WAIT_S} s (NO_MATCH): the RFQ maker may be down`,
       );
+    } else if (process.env.RFQ_BUILDER_EXECUTE_BLOCKED) {
+      record(
+        'builder: quote',
+        'pass',
+        (await page.textContent('#rfq-price')) ?? '',
+      );
+      record(
+        'builder: execute with fee',
+        'blocked',
+        process.env.RFQ_BUILDER_EXECUTE_BLOCKED,
+      );
     } else {
       record(
         'builder: quote',
