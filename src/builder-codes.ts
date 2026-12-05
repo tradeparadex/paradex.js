@@ -129,7 +129,8 @@ export class BuilderCodesClient {
   /**
    * `DELETE /v2/builders/approvals/{builder_account}`: new orders naming the
    * builder are refused at once, on the account and its sub-accounts, and
-   * the resting orders naming it there are cancelled. A
+   * the resting orders naming it there are cancelled. Every session of the
+   * account that names the builder is revoked too, on every device. A
    * builder with no live approval is a 404 `SessionApiError`.
    */
   async revokeApproval(token: string, builderAccount: string): Promise<void> {

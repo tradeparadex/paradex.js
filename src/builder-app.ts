@@ -494,7 +494,11 @@ export class BuilderApp {
   /**
    * Revokes the account's approval of a builder (the app's by default).
    * New orders naming it are refused at once and resting ones are
-   * cancelled. Needs the owner's login, as {@link listApprovals}.
+   * cancelled. It also revokes every session of the account that names the
+   * builder, on every device, including this page's own: its
+   * {@link BuilderSession} keeps its key until its next request is refused,
+   * then the SDK drops it and calls `onDropped`. Needs the owner's
+   * login, as {@link listApprovals}.
    */
   async revokeApproval(builderAccount?: string): Promise<void> {
     await this.codes.revokeApproval(
@@ -634,7 +638,8 @@ export class BuilderSession {
         this.session.grant.builder.maxFeeRate,
       )
     ) {
-      throw new Error(
+      throw new BuilderAppError(
+        'BUILDER_FEE_RATE_OVER_APPROVAL',
         `builderFeeRate ${builderFeeRate} is above the session's approved ${this.session.grant.builder.maxFeeRate}`,
       );
     }
@@ -747,8 +752,17 @@ export class BuilderSession {
    * Ends the session on the server and deletes its key from storage. Its
    * resting orders, TWAPs and untriggered stops are cancelled. With
    * `cancelOrders: false` only resting orders are kept: a grant that names
-   * a builder still has its TWAPs and untriggered stops cancelled. The
-   * grant's builder approval ends with it.
+   * a builder still has its TWAPs and untriggered stops cancelled, and its
+   * kept orders last until the approval ends, by revoke or expiry.
+   *
+   * The builder approval the grant carried stays active until it expires
+   * (by default, when the last of the sessions that carried it would have
+   * expired, unless {@link BuilderApp.approveBuilder} gave it its own
+   * expiry). To end it too, call
+   * {@link BuilderApp.revokeApproval}, which also revokes the account's
+   * sessions naming the builder and cancels resting orders naming it. With
+   * an injected wallet, link to {@link BuilderApp.approvalsSettingsUrl}
+   * instead.
    */
   async revoke(
     options: { readonly cancelOrders?: boolean } = {},

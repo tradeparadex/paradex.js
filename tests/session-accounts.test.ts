@@ -1055,6 +1055,51 @@ describe('binary messages', () => {
     });
   });
 
+  test('resubscribes the shared channel once after a reconnect', async () => {
+    const { accounts } = setup();
+    await accounts.subscribe(MAIN, 'orders.ALL', jest.fn());
+    await accounts.subscribe(MAIN, 'orders.BTC-USD-PERP', jest.fn());
+    MockSocket.instances[0]?.drop();
+    await jest.advanceTimersByTimeAsync(2000);
+    const next = MockSocket.instances[1];
+    expect(
+      (next?.sent ?? [])
+        .filter((m) => m.method === 'subscribe')
+        .map((m) => (m.params as { channel?: unknown }).channel),
+    ).toEqual(['orders.ALL']);
+  });
+
+  test('hands a JSON message only to the channel it was sent on', async () => {
+    const { accounts } = setup();
+    const onAccount = jest.fn();
+    await accounts.subscribe(MAIN, 'account', onAccount);
+    const ws = MockSocket.instances[0];
+    ws?.receive({
+      jsonrpc: '2.0',
+      method: 'subscription',
+      params: { channel: 'positions', data: { market: 'BTC-USD-PERP' } },
+    });
+    expect(onAccount).not.toHaveBeenCalled();
+    ws?.receive({
+      jsonrpc: '2.0',
+      method: 'subscription',
+      params: { channel: 'account', data: { account: MAIN } },
+    });
+    expect(onAccount).toHaveBeenCalledTimes(1);
+  });
+
+  test('hands a market channel no JSON message of its .ALL channel', async () => {
+    const { accounts } = setup();
+    const onBtc = jest.fn();
+    await accounts.subscribe(MAIN, 'trades.BTC-USD-PERP', onBtc);
+    MockSocket.instances[0]?.receive({
+      jsonrpc: '2.0',
+      method: 'subscription',
+      params: { channel: 'trades.ALL', data: { market: 'BTC-USD-PERP' } },
+    });
+    expect(onBtc).not.toHaveBeenCalled();
+  });
+
   test('subscribes on a new connection if the socket drops while waiting', async () => {
     const { accounts } = setup();
     await accounts.subscribe(MAIN, 'account', jest.fn());

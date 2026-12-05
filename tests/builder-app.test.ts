@@ -5,6 +5,7 @@ import {
   BuilderApp,
   estimateBuilderFee,
   type BuilderAppParams,
+  type BuilderOrder,
   type BuilderSessionScope,
 } from '../src/builder-app';
 import { EvmOwnerClient } from '../src/evm-owner-client';
@@ -697,18 +698,45 @@ describe('restoring sessions', () => {
     expect(await pricier.restoreSession()).toBeUndefined();
   });
 
-  test('refuses an order fee above the session ceiling', async () => {
+  test('refuses a fee above the session ceiling or an order it cannot sign', async () => {
     const { app, requests } = await setup();
     const session = await app.openSession();
-    await expect(
-      session.placeOrder({
-        market: 'BTC-USD-PERP',
-        side: 'BUY',
-        type: 'MARKET',
-        size: '0.01',
-        builderFeeRate: '0.0011',
-      }),
-    ).rejects.toThrow(/above the session's approved 0.001/);
+    const order = {
+      market: 'BTC-USD-PERP',
+      side: 'BUY',
+      type: 'MARKET',
+      size: '0.01',
+    } as const;
+    const error = await session
+      .placeOrder({ ...order, builderFeeRate: '0.0011' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BuilderAppError);
+    expect((error as Error).message).toMatch(
+      /above the session's approved 0.001/,
+    );
+    expect(describeApiError(error)).toMatchObject({
+      code: 'BUILDER_FEE_RATE_OVER_APPROVAL',
+      hint: expect.stringMatching(/approved\. Reason: .*0\.0011.*0\.001/),
+    });
+
+    const invalid: ReadonlyArray<Partial<BuilderOrder>> = [
+      { size: 'abc' },
+      { type: 'LIMIT' },
+      { type: 'LIMIT', price: '-1' },
+      { builderFeeRate: 'abc' },
+      { builderFeeRate: '0' },
+    ];
+    for (const override of invalid) {
+      const bad = await session
+        .placeOrder({ ...order, ...override })
+        .catch((e: unknown) => e);
+      expect(describeApiError(bad)).toMatchObject({
+        code: 'INVALID_ORDER',
+        hint: (bad as Error).message,
+      });
+      // The signing error it wraps, with its stack.
+      expect((bad as { cause?: unknown }).cause).toBeInstanceOf(Error);
+    }
     expect(requests('POST', '/v1/orders')).toHaveLength(0);
   });
 
