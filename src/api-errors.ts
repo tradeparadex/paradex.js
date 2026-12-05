@@ -2,7 +2,10 @@ import {
   SessionApiError,
   type KnownSessionApiErrorCode,
 } from './session-transport.js';
-import { SessionGrantError } from './session-typed-data.js';
+import {
+  SessionGrantError,
+  type SessionGrantErrorCode,
+} from './session-typed-data.js';
 import { WalletRejectedError } from './wallet.js';
 
 /**
@@ -24,6 +27,8 @@ export interface ApiErrorDescription {
 interface Help {
   readonly retryable: boolean;
   readonly hint: string;
+  /** Append the server's own reason, which names what is wrong. */
+  readonly detail?: true;
 }
 
 const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
@@ -38,6 +43,7 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   BUILDER_FEE_RATE_OVER_APPROVAL: {
     retryable: false,
     hint: "The order's builder fee rate is above the rate the user approved.",
+    detail: true,
   },
   BUILDER_NOT_ONBOARDED: {
     retryable: false,
@@ -63,9 +69,15 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
     retryable: false,
     hint: "The account's RFQ delegation subkey was revoked; contact Paradex support to restore RFQ access.",
   },
+  INVALID_GRANT: {
+    retryable: false,
+    hint: 'The grant or approval is malformed, or asks for more than Paradex allows, such as a builder maxFeeRate above its limit.',
+    detail: true,
+  },
   INVALID_REQUEST_PARAMETER: {
     retryable: false,
     hint: "A request field is invalid; the error's data names the field.",
+    detail: true,
   },
   VALIDATION_ERROR: {
     retryable: false,
@@ -144,12 +156,17 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   },
 };
 
-/** Codes of the errors `BuilderApp` raises itself, before any request. */
+/** Codes of the errors the SDK raises itself, before any request. */
 export type BuilderAppErrorCode =
   | 'STARK_OWNED_ACCOUNT'
-  | 'OWNER_LOGIN_NEEDS_PARADEX_APP';
+  | 'OWNER_LOGIN_NEEDS_PARADEX_APP'
+  | 'BUILDER_FEE_RATE_OVER_APPROVAL'
+  | 'INVALID_ORDER';
 
-const BUILDER_APP_HELP: Record<BuilderAppErrorCode, string> = {
+/** `INVALID_ORDER` has none: its message is the reason. */
+const BUILDER_APP_HELP: Partial<Record<BuilderAppErrorCode, string>> = {
+  // The server raises it too; the SDK checks first.
+  BUILDER_FEE_RATE_OVER_APPROVAL: HELP.BUILDER_FEE_RATE_OVER_APPROVAL?.hint,
   STARK_OWNED_ACCOUNT:
     "This wallet's Paradex account can't trade through builder apps yet; the user can keep using it in the Paradex app.",
   OWNER_LOGIN_NEEDS_PARADEX_APP:
@@ -157,26 +174,124 @@ const BUILDER_APP_HELP: Record<BuilderAppErrorCode, string> = {
 };
 
 /**
- * An error `BuilderApp` raises itself, with a stable code for
+ * An error the SDK raises itself, with a stable code for
  * {@link describeApiError}.
  *
  * @experimental
  */
 export class BuilderAppError extends Error {
   readonly code: BuilderAppErrorCode;
-  constructor(code: BuilderAppErrorCode, message: string) {
+  /** `options.cause` is the error this one wraps, as `Error`'s own `cause`. */
+  constructor(
+    code: BuilderAppErrorCode,
+    message: string,
+    options: { readonly cause?: unknown } = {},
+  ) {
     super(message);
     this.name = 'BuilderAppError';
     this.code = code;
+    if ('cause' in options) {
+      Object.defineProperty(this, 'cause', {
+        value: options.cause,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
 }
 
-/** Whether `error` is a Paradex API error with `code`. */
-export function isApiErrorCode(
-  error: unknown,
-  code: KnownSessionApiErrorCode | (string & Record<never, never>),
-): error is SessionApiError {
-  return error instanceof SessionApiError && error.code === code;
+/** Codes only the SDK raises, never the server. */
+type SdkOnlyErrorCode = Exclude<
+  'WALLET_REJECTED' | SessionGrantErrorCode | BuilderAppErrorCode,
+  KnownSessionApiErrorCode
+>;
+
+/** Codes {@link describeApiError} gives an error that carries none. */
+type DerivedErrorCode = 'NETWORK_ERROR' | 'UNKNOWN' | `HTTP_${number}`;
+
+declare const derivedCode: unique symbol;
+
+/**
+ * A type no value has: `isApiErrorCode` narrows to it when the code says
+ * nothing about the class, so a false answer drops no type either.
+ */
+export interface DerivedApiErrorCode<C extends string> {
+  readonly [derivedCode]: C;
+}
+
+/**
+ * What `isApiErrorCode(error, C)` narrows `error` to: the classes that can
+ * carry `C`, with `code` fixed to `C` so an error of the same class with
+ * another code is left in the other branch. `NETWORK_ERROR` narrows only to
+ * `TypeError`, and `UNKNOWN` or a `string` code not at all, without
+ * dropping a type when the answer is false.
+ */
+export type ApiErrorWithCode<C extends string> = string extends C
+  ? DerivedApiErrorCode<C>
+  : C extends DerivedErrorCode
+    ? C extends `HTTP_${number}`
+      ? SessionApiError & { readonly code: undefined }
+      : C extends 'NETWORK_ERROR'
+        ? TypeError & DerivedApiErrorCode<C>
+        : DerivedApiErrorCode<C>
+    :
+        | (C extends 'WALLET_REJECTED' ? WalletRejectedError : never)
+        | (C extends SessionGrantErrorCode
+            ? SessionGrantError & { readonly code: C }
+            : never)
+        | (C extends BuilderAppErrorCode
+            ? BuilderAppError & { readonly code: C }
+            : never)
+        | (C extends SdkOnlyErrorCode
+            ? never
+            : SessionApiError & { readonly code: C });
+
+/**
+ * Whether {@link describeApiError} reports `code` for `error`, whether the
+ * server or the SDK raised it. It narrows to the classes that can carry the
+ * code, so a server-only code such as `INVALID_REQUEST_PARAMETER` gives a
+ * `SessionApiError` with its `data`.
+ */
+export function isApiErrorCode<
+  C extends
+    | KnownSessionApiErrorCode
+    | BuilderAppErrorCode
+    | SessionGrantErrorCode
+    | DerivedErrorCode
+    | 'WALLET_REJECTED'
+    | (string & Record<never, never>),
+>(error: unknown, code: C): error is ApiErrorWithCode<C> {
+  return describeApiError(error).code === code;
+}
+
+/** `hint`, then the fields the server named or else its message. */
+function withReason(hint: string, error: SessionApiError): string {
+  const fields = Object.entries(error.data ?? {}).map(
+    ([field, why]) =>
+      `${field}: ${typeof why === 'string' ? why : JSON.stringify(why)}`,
+  );
+  const message = (error.body as { message?: unknown } | null)?.message;
+  // A request the server could not parse names the field in `message`;
+  // its data is only `{ param, expected, got }`.
+  const bindError =
+    typeof message === 'string' &&
+    ['param', 'expected', 'got'].every((key) => key in (error.data ?? {}));
+  const reason =
+    fields.length > 0 && !bindError
+      ? fields.join('; ')
+      : typeof message === 'string'
+        ? message
+        : '';
+  return reason === '' ? hint : `${hint} Reason: ${reason}`;
+}
+
+/** The code's hint and the error's own message, which has the values. */
+function builderAppHint(error: BuilderAppError): string {
+  const hint = BUILDER_APP_HELP[error.code];
+  if (hint == null) return error.message;
+  return error.code === 'BUILDER_FEE_RATE_OVER_APPROVAL'
+    ? `${hint} Reason: ${error.message}`
+    : hint;
 }
 
 /** A code, whether it retries and a hint for any error the SDK throws. */
@@ -194,7 +309,7 @@ export function describeApiError(error: unknown): ApiErrorDescription {
       code: error.code,
       status: undefined,
       retryable: false,
-      hint: BUILDER_APP_HELP[error.code],
+      hint: builderAppHint(error),
     };
   }
   if (error instanceof SessionGrantError) {
@@ -215,7 +330,12 @@ export function describeApiError(error: unknown): ApiErrorDescription {
       code: error.code ?? `HTTP_${status}`,
       status,
       retryable: help?.retryable ?? (status === 429 || status >= 500),
-      hint: help?.hint ?? error.message,
+      hint:
+        help == null
+          ? error.message
+          : help.detail === true
+            ? withReason(help.hint, error)
+            : help.hint,
     };
   }
   // `fetch` rejects with a TypeError when the request never got an answer:
