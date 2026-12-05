@@ -36,8 +36,8 @@ import {
   builderAddress,
   canonicalFelt,
   nowSeconds,
+  SessionGrantError,
   type SessionEnvironment,
-  type SessionGrantError,
   type SessionScope,
 } from './session-typed-data.js';
 import {
@@ -123,13 +123,17 @@ export interface BuilderAppAccount {
   readonly exists: boolean;
 }
 
+/** The scopes a builder session may carry. */
+export type BuilderSessionScope = Extract<SessionScope, 'trade' | 'trade:rfq'>;
+
 export interface OpenBuilderSessionOptions {
   /**
    * What the session may do. Defaults to `["trade"]`; pass
-   * `["trade", "trade:rfq"]` for a session that also trades RFQs. A grant
-   * naming a builder cannot carry `trade:block` or `account:settings`.
+   * `["trade", "trade:rfq"]` for a session that also trades RFQs. The list
+   * must include `trade`: a session without it could not place the app's
+   * orders.
    */
-  readonly scopes?: readonly SessionScope[];
+  readonly scopes?: readonly BuilderSessionScope[];
   /** Defaults to 7 days, the browser session default. */
   readonly ttlSeconds?: number;
   /** EVM sub-accounts the session also trades. */
@@ -340,6 +344,12 @@ export class BuilderApp {
   async openSession(
     options: OpenBuilderSessionOptions = {},
   ): Promise<BuilderSession> {
+    if (options.scopes != null && !options.scopes.includes('trade')) {
+      throw new SessionGrantError(
+        'INVALID_FIELD',
+        'scopes: a builder session must include "trade"',
+      );
+    }
     const privyAccessToken = this.accountState.exists
       ? undefined
       : await this.wallet.getPrivyAccessToken?.();

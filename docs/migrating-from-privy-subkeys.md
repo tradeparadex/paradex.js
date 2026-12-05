@@ -64,9 +64,22 @@ same flow asks the user to sign a subkey registration.
      (await app.openSession({ scopes: ['trade', 'trade:rfq'] }));
    ```
 
+   A user who already has a trade-only session keeps it live until it
+   expires, alongside the new one. Revoke it when you add RFQ:
+
+   ```ts
+   const old = await app.restoreSession();
+   if (old != null && !old.session.grant.scopes.includes('trade:rfq')) {
+     await old.revoke({ cancelOrders: false });
+   }
+   ```
+
+   With `cancelOrders: false` its resting orders keep working; its TWAPs
+   and untriggered stops are cancelled.
+
    RFQ through a builder session works only once Paradex has enabled it for
-   your builder. A builder grant cannot carry `trade:block` or
-   `account:settings`.
+   your builder. The scopes must include `trade`, and a builder grant
+   cannot carry `trade:block` or `account:settings`.
 
    For a new user this opens their account. The account exists at once and
    finishes deploying shortly after: `session.accountInfo()` reads

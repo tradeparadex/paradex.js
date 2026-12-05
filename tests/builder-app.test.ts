@@ -5,6 +5,7 @@ import {
   BuilderApp,
   estimateBuilderFee,
   type BuilderAppParams,
+  type BuilderSessionScope,
 } from '../src/builder-app';
 import { EvmOwnerClient } from '../src/evm-owner-client';
 import { memorySessionStorage } from '../src/session-key';
@@ -409,26 +410,24 @@ describe('sessions', () => {
     expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
   });
 
-  test('never restores a session without trade', async () => {
-    const { app } = await setup();
-    const plain = await app.openSession();
-    await app.openSession({ scopes: ['trade:rfq'] });
-    expect((await app.restoreSession())?.session.key.publicKey).toBe(
-      plain.session.key.publicKey,
-    );
-    expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
+  test.each([
+    [['trade:rfq'], 'INVALID_FIELD'],
+    [['trade', 'trade:block'], 'SCOPE_NOT_ALLOWED'],
+    [['trade', 'account:settings'], 'SCOPE_NOT_ALLOWED'],
+  ])('refuses scopes %j before the wallet prompt', async (scopes, code) => {
+    const key = ethers.Wallet.createRandom();
+    const base = walletFromEthers({ signer: key, chainId: 11155111 });
+    const signTypedData = jest.fn(base.signTypedData);
+    const { app, server } = await setup({
+      wallet: { ...base, signTypedData },
+    });
+    await expect(
+      // Plain JavaScript callers can pass any scope.
+      app.openSession({ scopes: scopes as unknown as BuilderSessionScope[] }),
+    ).rejects.toMatchObject({ code });
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(server.sessions).toHaveLength(0);
   });
-
-  test.each(['trade:block', 'account:settings'] as const)(
-    'refuses %s on a builder session',
-    async (scope) => {
-      const { app, server } = await setup();
-      await expect(
-        app.openSession({ scopes: ['trade', scope] }),
-      ).rejects.toMatchObject({ code: 'SCOPE_NOT_ALLOWED' });
-      expect(server.sessions).toHaveLength(0);
-    },
-  );
 
   test('ignores a stored session for another builder', async () => {
     const { app, storage, transport } = await setup();

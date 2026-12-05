@@ -135,6 +135,7 @@ export type {
   BuilderAppEnvironment,
   BuilderAppParams,
   BuilderOrder,
+  BuilderSessionScope,
   BuilderWithdrawParams,
   EstimateBuilderFeeParams,
   OpenBuilderSessionOptions,
