@@ -368,6 +368,58 @@ describe('sessions', () => {
     expect(await app.restoreSession()).toBeUndefined();
   });
 
+  test('grants only trade by default', async () => {
+    const { app, server } = await setup();
+    await app.openSession();
+    const sent = server.sessions[0] as {
+      body: { grant: { scopes: string[] } };
+    };
+    expect(sent.body.grant.scopes).toEqual(['trade']);
+  });
+
+  test('grants trade:rfq when asked, and restores that session', async () => {
+    const { app, server } = await setup();
+    const rfq = await app.openSession({ scopes: ['trade', 'trade:rfq'] });
+    const sent = server.sessions[0] as {
+      body: { grant: { scopes: string[]; builder: { account: string } } };
+    };
+    expect(sent.body.grant.scopes).toEqual(['trade', 'trade:rfq']);
+    expect(sent.body.grant.builder.account).toBe(BUILDER);
+
+    const restored = await app.restoreSession({ scopes: ['trade:rfq'] });
+    expect(restored?.session.key.publicKey).toBe(rfq.session.key.publicKey);
+    expect(restored?.session.grant.scopes).toEqual(['trade', 'trade:rfq']);
+    expect((await app.restoreSession())?.session.key.publicKey).toBe(
+      rfq.session.key.publicKey,
+    );
+  });
+
+  test('restoring with scopes skips a session without them', async () => {
+    const { app } = await setup();
+    const rfq = await app.openSession({ scopes: ['trade', 'trade:rfq'] });
+    const plain = await app.openSession();
+    expect((await app.restoreSession())?.session.key.publicKey).toBe(
+      plain.session.key.publicKey,
+    );
+    expect(
+      (await app.restoreSession({ scopes: ['trade:rfq'] }))?.session.key
+        .publicKey,
+    ).toBe(rfq.session.key.publicKey);
+    await app.forgetSession(rfq);
+    expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
+  });
+
+  test.each(['trade:block', 'account:settings'] as const)(
+    'refuses %s on a builder session',
+    async (scope) => {
+      const { app, server } = await setup();
+      await expect(
+        app.openSession({ scopes: ['trade', scope] }),
+      ).rejects.toMatchObject({ code: 'SCOPE_NOT_ALLOWED' });
+      expect(server.sessions).toHaveLength(0);
+    },
+  );
+
   test('ignores a stored session for another builder', async () => {
     const { app, storage, transport } = await setup();
     await app.openSession();

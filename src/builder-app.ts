@@ -38,6 +38,7 @@ import {
   nowSeconds,
   type SessionEnvironment,
   type SessionGrantError,
+  type SessionScope,
 } from './session-typed-data.js';
 import {
   fillsQueryParams,
@@ -123,6 +124,12 @@ export interface BuilderAppAccount {
 }
 
 export interface OpenBuilderSessionOptions {
+  /**
+   * What the session may do. Defaults to `["trade"]`; pass
+   * `["trade", "trade:rfq"]` for a session that also trades RFQs. A grant
+   * naming a builder cannot carry `trade:block` or `account:settings`.
+   */
+  readonly scopes?: readonly SessionScope[];
   /** Defaults to 7 days, the browser session default. */
   readonly ttlSeconds?: number;
   /** EVM sub-accounts the session also trades. */
@@ -343,6 +350,7 @@ export class BuilderApp {
         maxFeeRate: this.builder.maxFeeRate,
         expiresAt: 0,
       },
+      ...(options.scopes != null ? { scopes: options.scopes } : {}),
       ...(options.subaccounts != null
         ? { subaccounts: options.subaccounts }
         : {}),
@@ -358,17 +366,20 @@ export class BuilderApp {
    * The newest stored session of this wallet's account that can still place
    * the app's orders, or `undefined`: its grant approves the app's builder
    * at a ceiling of at least `feeRate`, and the server reports it active.
+   * With `scopes`, only a session whose grant lists every one of them.
    * Sessions the server reports revoked or expired are deleted from
    * storage. When the status cannot be read (offline), the session is kept
    * and returned; its first call re-checks it.
    */
   async restoreSession(
-    options: Pick<OpenBuilderSessionOptions, 'onDropped'> = {},
+    options: Pick<OpenBuilderSessionOptions, 'onDropped' | 'scopes'> = {},
   ): Promise<BuilderSession | undefined> {
     const now = this.now();
+    const scopes = options.scopes ?? [];
     const sessions = (await this.connector.restore()).filter(
       (s) =>
         sameFelt(s.grant.account, this.accountState.address) &&
+        scopes.every((scope) => s.grant.scopes.includes(scope)) &&
         sameFelt(s.grant.builder.account, this.builder.account) &&
         new BigNumber(s.grant.builder.maxFeeRate).gte(this.builder.feeRate) &&
         (s.grant.builder.expiresAt === 0 || s.grant.builder.expiresAt > now),
