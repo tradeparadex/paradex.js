@@ -6,6 +6,7 @@ import {
   estimateBuilderFee,
   type BuilderAppParams,
   type BuilderOrder,
+  type BuilderSessionScope,
 } from '../src/builder-app';
 import { EvmOwnerClient } from '../src/evm-owner-client';
 import { memorySessionStorage } from '../src/session-key';
@@ -367,6 +368,82 @@ describe('sessions', () => {
     await app.forgetSession(second);
     await app.forgetSession(first);
     expect(await app.restoreSession()).toBeUndefined();
+  });
+
+  test('grants only trade by default', async () => {
+    const { app, server } = await setup();
+    await app.openSession();
+    const sent = server.sessions[0] as {
+      body: { grant: { scopes: string[] } };
+    };
+    expect(sent.body.grant.scopes).toEqual(['trade']);
+  });
+
+  test('grants trade:rfq when asked, and restores that session', async () => {
+    const { app, server } = await setup();
+    const rfq = await app.openSession({ scopes: ['trade', 'trade:rfq'] });
+    const sent = server.sessions[0] as {
+      body: { grant: { scopes: string[]; builder: { account: string } } };
+    };
+    expect(sent.body.grant.scopes).toEqual(['trade', 'trade:rfq']);
+    expect(sent.body.grant.builder.account).toBe(BUILDER);
+
+    const restored = await app.restoreSession({ scopes: ['trade:rfq'] });
+    expect(restored?.session.key.publicKey).toBe(rfq.session.key.publicKey);
+    expect(restored?.session.grant.scopes).toEqual(['trade', 'trade:rfq']);
+    expect((await app.restoreSession())?.session.key.publicKey).toBe(
+      rfq.session.key.publicKey,
+    );
+  });
+
+  test('restoring with scopes skips a session without them', async () => {
+    const { app } = await setup();
+    const rfq = await app.openSession({ scopes: ['trade', 'trade:rfq'] });
+    const plain = await app.openSession();
+    expect((await app.restoreSession())?.session.key.publicKey).toBe(
+      plain.session.key.publicKey,
+    );
+    expect(
+      (await app.restoreSession({ scopes: ['trade:rfq'] }))?.session.key
+        .publicKey,
+    ).toBe(rfq.session.key.publicKey);
+    await app.forgetSession(rfq);
+    expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
+  });
+
+  test('never restores a stored session without trade', async () => {
+    const { app, storage } = await setup();
+    await app.openSession({ scopes: ['trade', 'trade:rfq'] });
+    // openSession refuses such a grant, but storage may hold one written
+    // by other code.
+    for (const record of await storage.list()) {
+      if (record.grant == null) continue;
+      await storage.put({
+        ...record,
+        grant: { ...record.grant, scopes: ['trade:rfq'] },
+      });
+    }
+    expect(await app.restoreSession()).toBeUndefined();
+    expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
+  });
+
+  test.each([
+    [['trade:rfq'], 'INVALID_FIELD'],
+    [['trade', 'trade:block'], 'SCOPE_NOT_ALLOWED'],
+    [['trade', 'account:settings'], 'SCOPE_NOT_ALLOWED'],
+  ])('refuses scopes %j before the wallet prompt', async (scopes, code) => {
+    const key = ethers.Wallet.createRandom();
+    const base = walletFromEthers({ signer: key, chainId: 11155111 });
+    const signTypedData = jest.fn(base.signTypedData);
+    const { app, server } = await setup({
+      wallet: { ...base, signTypedData },
+    });
+    await expect(
+      // Plain JavaScript callers can pass any scope.
+      app.openSession({ scopes: scopes as unknown as BuilderSessionScope[] }),
+    ).rejects.toMatchObject({ code });
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(server.sessions).toHaveLength(0);
   });
 
   test('ignores a stored session for another builder', async () => {

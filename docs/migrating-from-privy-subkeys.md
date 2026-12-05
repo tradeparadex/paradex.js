@@ -55,6 +55,20 @@ same flow asks the user to sign a subkey registration.
      (await app.openSession({ label: 'My app' }));
    ```
 
+   The session grants `trade` only. If your app trades RFQs, ask for
+   `trade:rfq` too, and restore only a session that has it:
+
+   ```ts
+   const session =
+     (await app.restoreSession({ scopes: ['trade:rfq'] })) ??
+     (await app.openSession({ scopes: ['trade', 'trade:rfq'] }));
+   ```
+
+   RFQ reads need only the scope. RFQ writes (create, execute, drafts)
+   through a builder session also need RFQ enabled for your builder and
+   for the account's sessions. The scopes must include `trade`, and a
+   builder grant cannot carry `trade:block` or `account:settings`.
+
    For a new user this opens their account. The account exists at once and
    finishes deploying shortly after: `session.accountInfo()` reads
    `onboarding_status: 'ONBOARDING'` until then, and orders may be refused
