@@ -409,6 +409,16 @@ describe('sessions', () => {
     expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
   });
 
+  test('never restores a session without trade', async () => {
+    const { app } = await setup();
+    const plain = await app.openSession();
+    await app.openSession({ scopes: ['trade:rfq'] });
+    expect((await app.restoreSession())?.session.key.publicKey).toBe(
+      plain.session.key.publicKey,
+    );
+    expect(await app.restoreSession({ scopes: ['trade:rfq'] })).toBeUndefined();
+  });
+
   test.each(['trade:block', 'account:settings'] as const)(
     'refuses %s on a builder session',
     async (scope) => {

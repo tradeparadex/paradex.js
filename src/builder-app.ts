@@ -366,7 +366,7 @@ export class BuilderApp {
    * The newest stored session of this wallet's account that can still place
    * the app's orders, or `undefined`: its grant approves the app's builder
    * at a ceiling of at least `feeRate`, and the server reports it active.
-   * With `scopes`, only a session whose grant lists every one of them.
+   * Its grant lists `trade` and, with `scopes`, every one of those too.
    * Sessions the server reports revoked or expired are deleted from
    * storage. When the status cannot be read (offline), the session is kept
    * and returned; its first call re-checks it.
@@ -375,7 +375,11 @@ export class BuilderApp {
     options: Pick<OpenBuilderSessionOptions, 'onDropped' | 'scopes'> = {},
   ): Promise<BuilderSession | undefined> {
     const now = this.now();
-    const scopes = options.scopes ?? [];
+    // A session without `trade` cannot place the app's orders.
+    const scopes: readonly SessionScope[] = [
+      'trade',
+      ...(options.scopes ?? []),
+    ];
     const sessions = (await this.connector.restore()).filter(
       (s) =>
         sameFelt(s.grant.account, this.accountState.address) &&
