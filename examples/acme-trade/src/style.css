@@ -156,3 +156,38 @@ a {
   margin-left: 12px;
   color: var(--accent);
 }
+
+#rfq-form table input,
+#rfq-form table select {
+  width: 100%;
+}
+#rfq-form table,
+#rfq-form .span {
+  grid-column: 1 / -1;
+}
+#rfq-form .span {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0;
+}
+#rfq-form td {
+  padding: 4px;
+}
+#rfq-enable {
+  margin-bottom: 12px;
+}
+h3 {
+  font-size: 15px;
+  margin: 16px 0 8px;
+}
+#rfq-form th:nth-child(1) {
+  width: 55%;
+}
+#rfq-form th:nth-child(3) {
+  width: 12%;
+}
+#rfq-form th:nth-child(4),
+#rfq-form th:nth-child(5) {
+  width: 8%;
+}

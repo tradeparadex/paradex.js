@@ -5,6 +5,7 @@ import { MARKET, readConfig, type AcmeConfig } from './config.ts';
 import { DEMO_CONFIG, DEMO_ORDER, demoBackend } from './demo.ts';
 import { bps, errorText, shortAddress, usdc } from './format.ts';
 import { liveBackend } from './live.ts';
+import { rfqView } from './rfq-view.ts';
 
 type InjectedProvider = Eip1193Provider & {
   on?: (
@@ -65,7 +66,10 @@ async function run(text: string, action: () => Promise<void>): Promise<void> {
   }
 }
 
+const rfq = rfqView({ backend, config, demo, run, say });
+
 function showStart(): void {
+  rfq.hide();
   $('start-card').hidden = false;
   $('trade-card').hidden = true;
   $('fills-card').hidden = true;
@@ -84,6 +88,7 @@ function showTrading(): void {
   $('trade-card').hidden = false;
   $('fills-card').hidden = false;
   $('settings-card').hidden = false;
+  void rfq.show();
 }
 
 function sessionOver(text: string): void {

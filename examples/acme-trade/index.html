@@ -80,6 +80,94 @@
         </p>
       </section>
 
+      <section id="rfq-card" hidden>
+        <h2>
+          Block trade (RFQ)
+          <span id="rfq-platform" class="badge"></span>
+        </h2>
+        <div id="rfq-enable">
+          <p class="muted">
+            RFQ is turned on once per account, by the account owner. It adds
+            Paradigm, the RFQ venue, as a signer for your block trades.
+          </p>
+          <button id="enable-rfq">Enable RFQ</button>
+          <a
+            id="enable-rfq-link"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+            >Enable RFQ in the Paradex app</a
+          >
+        </div>
+        <form id="rfq-form">
+          <table>
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th>Side</th>
+                <th>Ratio</th>
+                <th>Hedge</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="rfq-legs"></tbody>
+          </table>
+          <datalist id="rfq-markets"></datalist>
+          <p class="span">
+            <button type="button" id="add-leg">Add leg</button>
+            <span class="muted"
+              >A hedge leg trades at the mark when the RFQ is created.</span
+            >
+          </p>
+          <label>
+            Your side
+            <select name="side">
+              <option value="BUY">Buy the package</option>
+              <option value="SELL">Sell the package</option>
+            </select>
+          </label>
+          <label>
+            Quantity
+            <input name="quantity" inputmode="decimal" required />
+          </label>
+          <button class="primary">Request quotes</button>
+        </form>
+        <div id="rfq-live" hidden>
+          <p id="rfq-status"></p>
+          <dl>
+            <dt>Best executable price</dt>
+            <dd id="rfq-quote"></dd>
+            <dt>Package tick</dt>
+            <dd id="rfq-tick"></dd>
+            <dt>Price you send</dt>
+            <dd id="rfq-price"></dd>
+            <dt>Acme Trade fee</dt>
+            <dd id="rfq-fee-rate"></dd>
+          </dl>
+          <p>
+            <button id="rfq-execute" class="primary">Execute</button>
+            <button id="rfq-cancel">Cancel RFQ</button>
+          </p>
+        </div>
+        <div id="rfq-fills-box" hidden>
+          <h3>Block trade fills</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th>Side</th>
+                <th>Size</th>
+                <th>Price</th>
+                <th>Rate</th>
+                <th>Builder fee</th>
+              </tr>
+            </thead>
+            <tbody id="rfq-fills"></tbody>
+          </table>
+          <p id="rfq-fee-total"></p>
+        </div>
+      </section>
+
       <section id="fills-card" hidden>
         <h2>Fills <button id="refresh">Refresh</button></h2>
         <table>

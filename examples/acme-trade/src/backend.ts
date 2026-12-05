@@ -5,6 +5,8 @@ import type {
   Order,
 } from '@paradex/sdk';
 
+import type { RfqClient } from './rfq.ts';
+
 export interface OrderInput {
   readonly market: string;
   readonly side: 'BUY' | 'SELL';
@@ -42,4 +44,13 @@ export interface Backend {
   revoke: () => Promise<void>;
   estimateFee: (size: string, price: string) => string;
   readonly approvalsUrl: string;
+  /**
+   * Turns on RFQ for the account. With an injected wallet this needs the
+   * Paradex app, so it returns the link to send the user to instead.
+   */
+  enableRfq: () => Promise<{ readonly link?: string }>;
+  /** RFQ calls through the open session. */
+  rfq: () => RfqClient;
+  /** Recent fills on any market, newest first: block trades included. */
+  listRecentFills: () => Promise<readonly Fill[]>;
 }

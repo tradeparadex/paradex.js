@@ -7,6 +7,7 @@
     "build": "tsc && vite build",
     "test": "tsx --test src/*.test.ts",
     "e2e": "tsx --env-file=.env.local e2e/flow.ts",
+    "e2e:rfq": "tsx --env-file=.env.local e2e/rfq.ts",
     "e2e:failures": "tsx --env-file=.env.local e2e/failures.ts"
   },
   "dependencies": {

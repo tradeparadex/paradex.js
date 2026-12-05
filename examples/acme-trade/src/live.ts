@@ -2,6 +2,10 @@ import * as Paradex from '@paradex/sdk';
 
 import type { Backend } from './backend.ts';
 import { APP_NAME, MARKET, type AcmeConfig } from './config.ts';
+import { rfqClient } from './rfq.ts';
+
+/** Every session can trade on the book and through RFQ. */
+const SCOPES = ['trade', 'trade:rfq'] as const;
 
 /** Paradex testnet, through an injected wallet. */
 export function liveBackend(
@@ -39,7 +43,10 @@ export function liveBackend(
           maxFeeRate: config.maxFeeRate,
         },
       });
-      session = await app.restoreSession({ onDropped: dropped });
+      session = await app.restoreSession({
+        scopes: SCOPES,
+        onDropped: dropped,
+      });
       return {
         owner: app.ownerAddress,
         account: app.account.address,
@@ -50,6 +57,7 @@ export function liveBackend(
     openSession: async () => {
       session = await connected().openSession({
         label: APP_NAME,
+        scopes: SCOPES,
         onDropped: dropped,
       });
     },
@@ -82,6 +90,22 @@ export function liveBackend(
     },
     estimateFee: (size, price) =>
       Paradex.estimateBuilderFee({ size, price, feeRate: config.feeRate }),
+    enableRfq: async () => {
+      const current = connected();
+      if (!current.canManageApprovals) {
+        return { link: `https://${Paradex.SIWE_DOMAINS.testnet}/` };
+      }
+      await current.enableRfq();
+      return {};
+    },
+    rfq: () => {
+      const current = live();
+      return rfqClient(
+        async (req) => await current.accounts.request(current.account, req),
+      );
+    },
+    listRecentFills: async () =>
+      (await live().listFills({ pageSize: 20 })).results,
     get approvalsUrl() {
       return (
         app?.approvalsSettingsUrl ??

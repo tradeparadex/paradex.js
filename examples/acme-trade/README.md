@@ -27,7 +27,18 @@ Set `VITE_BUILDER_ACCOUNT` in `.env.local` to your builder's Paradex account, th
 
 ## Demo mode
 
-http://localhost:5199/?demo needs no wallet and sends nothing. It shows made-up numbers (0.5 BTC at 100,000 with a 5 bps fee is 25 USDC) under a "Demo data" label. Testnet serves no builder stats, so the earnings card can also show demo data.
+http://localhost:5199/?demo needs no wallet and sends nothing. It shows made-up numbers (0.5 BTC at 100,000 with a 5 bps fee is 25 USDC) under a "Demo data" label. Testnet serves no builder stats, so the earnings card can also show demo data. The block trade card quotes a BTC call spread with a perp hedge at 1,250 / 1,180 and fills it with Acme Trade's fee on each leg.
+
+## Block trades (RFQ)
+
+The session asks for the `trade` and `trade:rfq` scopes. The SDK has no RFQ calls yet, so the app sends them through `session.accounts.request` (`src/rfq.ts`):
+
+- **Enable RFQ** is a one-time owner step. With an injected wallet the app links to the Paradex app, since `BuilderApp.enableRfq()` signs in there and the wallet would flag it as another site. Privy and local wallets can call it directly.
+- **Request quotes** creates the RFQ. Strategy legs carry no price; a hedge leg carries any positive price and trades at the mark.
+- The card polls `/v1/rfqs/{id}/bbo` every 2 s and shows the best executable price, rounded to the package tick (the gcd of each strategy leg's ratio × price tick): up for a buy, down for a sell. A zero or negative price is valid and reads as a credit. No executable quote reads as `NO_MATCH`.
+- **Execute** takes that price as a fill-or-kill order naming Acme Trade as the builder, then shows the block trade's fills and the builder fee each paid. **Cancel RFQ** deletes it. An RFQ that expires closes on its own.
+- Create and execute answer `202`; the result comes on the `rfq` websocket channel, which is JSON on the binary socket. The app polls the RFQ list and fills instead.
+- A session's RFQ calls need Paradex to allow RFQ for the builder's sessions. Until it does they fail with `REQUEST_NOT_ALLOWED`.
 
 ## Good to know
 
@@ -37,13 +48,14 @@ http://localhost:5199/?demo needs no wallet and sends nothing. It shows made-up 
 
 ## Tests
 
-| Command             | What it does                                          |
-| ------------------- | ----------------------------------------------------- |
-| `yarn test`         | Unit tests, no network                                |
-| `yarn e2e`          | The whole flow on testnet in Chrome, with screenshots |
-| `yarn e2e:failures` | Triggers each failure on testnet and prints its code  |
+| Command             | What it does                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `yarn test`         | Unit tests, no network                                                                                 |
+| `yarn e2e`          | The whole flow on testnet in Chrome, with screenshots                                                  |
+| `yarn e2e:failures` | Triggers each failure on testnet and prints its code                                                   |
+| `yarn e2e:rfq`      | RFQ on testnet: enable, with and without a builder, revoke mid-RFQ; `--demo` runs only the demo screen |
 
-The two testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders: each `yarn e2e` run buys 0.001 BTC and keeps the position. At the end both revoke the builder's approval, which ends the test wallet's sessions with that builder. `ethers` comes from the repo root. Variables, all in the gitignored `.env.local`:
+The testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders: each `yarn e2e` run buys 0.001 BTC and keeps the position. `yarn e2e:rfq` executes a real testnet block trade when a maker quotes. At the end each run revokes the builder's approval, which ends the test wallet's sessions with that builder. `ethers` comes from the repo root. Variables, all in the gitignored `.env.local`:
 
 | Variable                 | Used for                                         |
 | ------------------------ | ------------------------------------------------ |
