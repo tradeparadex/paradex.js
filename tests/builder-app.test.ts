@@ -457,6 +457,97 @@ describe('approvals', () => {
     expect(optedIn.requests('POST', '/v2/auth')).toHaveLength(1);
   });
 
+  test('enables RFQ with the owner login it shares with approvals', async () => {
+    const { app, requests } = await setup({
+      server: {
+        override: (req) =>
+          req.method === 'POST' &&
+          new URL(req.url).pathname === '/v1/account/paradigm/enable'
+            ? {
+                status: 200,
+                body: {
+                  account: MAIN,
+                  subkey_public_key: '0x5b',
+                  status: 'ENABLED',
+                },
+              }
+            : undefined,
+      },
+    });
+    await app.listApprovals();
+    expect(await app.enableRfq()).toEqual({
+      account: MAIN,
+      subkey_public_key: '0x5b',
+      status: 'ENABLED',
+    });
+    expect(await app.enableRfq()).toEqual(await app.enableRfq());
+    expect(requests('POST', '/v2/auth')).toHaveLength(1);
+    const enables = requests('POST', '/v1/account/paradigm/enable');
+    expect(enables).toHaveLength(3);
+    const [login] = requests('POST', '/v2/auth');
+    expect(login?.headers['PARADEX-STARKNET-ACCOUNT']).toBe(
+      canonicalFelt(MAIN),
+    );
+    expect(enables[0]?.headers.Authorization).toBe(
+      `Bearer ${jwtFor(MAIN, NOW + 300)}`,
+    );
+    expect(enables[0]?.body).toBeUndefined();
+  });
+
+  test('an injected wallet cannot enable RFQ unless the builder opts in', async () => {
+    const key = ethers.Wallet.createRandom();
+    const injected: ParadexWallet = {
+      ...walletFromEthers({ signer: key, chainId: 11155111 }),
+      kind: 'injected',
+    };
+    const enabled = (req: HttpRequest): HttpResponse | undefined =>
+      req.method === 'POST' && req.url.endsWith('/v1/account/paradigm/enable')
+        ? { status: 200, body: { account: MAIN, status: 'ENABLED' } }
+        : undefined;
+    const { app, requests } = await setup({
+      wallet: injected,
+      server: { override: enabled },
+    });
+    const error: unknown = await app.enableRfq().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BuilderAppError);
+    expect(describeApiError(error).code).toBe('OWNER_LOGIN_NEEDS_PARADEX_APP');
+    expect((error as Error).message).toMatch(/Enabling RFQ/);
+    expect(requests('POST', '/v2/auth')).toHaveLength(0);
+    expect(requests('POST', '/v1/account/paradigm/enable')).toHaveLength(0);
+
+    const optedIn = await setup({
+      wallet: injected,
+      allowCrossSiteOwnerLogin: true,
+      server: { override: enabled },
+    });
+    expect(await optedIn.app.enableRfq()).toEqual({
+      account: MAIN,
+      status: 'ENABLED',
+    });
+    expect(optedIn.requests('POST', '/v2/auth')).toHaveLength(1);
+  });
+
+  test('surfaces TOKEN_LIMIT_REACHED from enabling RFQ', async () => {
+    const { app } = await setup({
+      server: {
+        override: (req) =>
+          req.url.endsWith('/v1/account/paradigm/enable')
+            ? {
+                status: 400,
+                body: {
+                  error: 'TOKEN_LIMIT_REACHED',
+                  message: 'subkey limit reached',
+                },
+              }
+            : undefined,
+      },
+    });
+    await expect(app.enableRfq()).rejects.toMatchObject({
+      status: 400,
+      code: 'TOKEN_LIMIT_REACHED',
+    });
+  });
+
   test('turns a missing approval in the response into INVALID_RESPONSE', async () => {
     const { app } = await setup({
       server: {
