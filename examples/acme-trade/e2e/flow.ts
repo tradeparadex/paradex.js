@@ -65,6 +65,7 @@ try {
   await page.fill('[name=price]', buyPrice);
   await page.click('#order button');
   log('crossing limit order', await ok(page));
+  // ok() throws if Paradex closed it unfilled, and names the reason.
   await page.click('#refresh');
   await ok(page);
   assert.equal(
@@ -75,6 +76,17 @@ try {
   log('fill', fill);
   assert.match(fill, /^Buy\s+0\.001\s.*5 bps/);
   await shot('07-fill');
+
+  // A market order: it takes no price.
+  await page.selectOption('[name=type]', 'MARKET');
+  await page.fill('[name=price]', '');
+  const beforeMarket = await page.locator('#fills tr').count();
+  await page.click('#order button');
+  log('market order', await ok(page));
+  assert.equal(
+    await page.locator('#fills tr').count(),
+    Math.min(beforeMarket + 1, 10),
+  );
 
   await page.reload();
   await page.click('#connect');

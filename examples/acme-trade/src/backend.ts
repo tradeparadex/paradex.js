@@ -34,6 +34,8 @@ export interface Backend {
   placeOrder: (order: OrderInput) => Promise<Order>;
   cancelOrder: (id: string) => Promise<void>;
   listOpenOrders: () => Promise<readonly Order[]>;
+  /** A recent order, open or closed; `undefined` if not found. */
+  findOrder: (id: string) => Promise<Order | undefined>;
   listFills: () => Promise<readonly Fill[]>;
   /** `undefined` when Paradex serves no stats. */
   stats: () => Promise<Stats | undefined>;

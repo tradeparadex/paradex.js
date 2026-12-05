@@ -105,8 +105,10 @@ try {
 
   // Fees: above the session's ceiling, then above the market's cap.
   const session = await app.openSession({ label: 'Acme Trade failures' });
-  await outcome('fee above approved (SDK check)', 'UNKNOWN', async () =>
-    session.placeOrder({ ...order, builderFeeRate: '0.0011' }),
+  await outcome(
+    'fee above approved (SDK check)',
+    'BUILDER_FEE_RATE_OVER_APPROVAL',
+    async () => session.placeOrder({ ...order, builderFeeRate: '0.0011' }),
   );
   await outcome(
     'fee above approved (server)',

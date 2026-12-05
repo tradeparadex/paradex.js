@@ -77,6 +77,7 @@ export function demoBackend(config: AcmeConfig): Backend {
     },
     cancelOrder: async () => undefined,
     listOpenOrders: async () => [],
+    findOrder: async () => undefined,
     listFills: async () => fills,
     stats: async () => {
       const row = demoStats(config.builderAccount);

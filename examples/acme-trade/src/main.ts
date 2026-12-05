@@ -155,6 +155,11 @@ async function waitForFill(orderId: string, done: string): Promise<void> {
     if (sessionDropped || fills.some((f) => f.order_id === orderId)) return;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+  // No fill: say so if Paradex closed the order, e.g. outside its price band.
+  const order = await backend.findOrder(orderId).catch(() => undefined);
+  if (order?.status === 'CLOSED' && order.cancel_reason != null) {
+    say(`Order closed without a fill: ${order.cancel_reason}`, 'error');
+  }
 }
 
 function showStats(stats: Stats | undefined, isDemo: boolean): void {

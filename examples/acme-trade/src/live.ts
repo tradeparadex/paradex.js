@@ -58,6 +58,10 @@ export function liveBackend(
       await live().cancelOrder(id);
     },
     listOpenOrders: async () => await live().listOpenOrders({ market: MARKET }),
+    findOrder: async (id) =>
+      (
+        await live().listOrdersHistory({ market: MARKET, pageSize: 20 })
+      ).results.find((o) => o.id === id),
     listFills: async () =>
       (await live().listFills({ market: MARKET, pageSize: 10 })).results,
     stats: async () => {
