@@ -57,7 +57,7 @@ const HELP: Partial<Record<KnownSessionApiErrorCode, Help>> = {
   },
   TOKEN_LIMIT_REACHED: {
     retryable: false,
-    hint: 'The account has too many subkeys; revoke one, then enable RFQ again.',
+    hint: 'The account has too many subkeys or tokens; revoke one and try again.',
   },
   SUBKEY_REVOKED: {
     retryable: false,

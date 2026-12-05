@@ -1,3 +1,4 @@
+import { bearer } from './builder-codes.js';
 import {
   defaultApiUrl,
   fetchTransport,
@@ -65,16 +66,14 @@ export class RfqClient {
    * 400 `REQUEST_NOT_ALLOWED` when Paradigm refuses the account, 409
    * `SUBKEY_REVOKED` when the new delegation subkey is already revoked, and
    * `NOT_ONBOARDED` while the account is still deploying. The call can take
-   * tens of seconds.
+   * up to 30 s; a slow one ends as a retryable 503 `SERVICE_UNAVAILABLE`,
+   * and calling again resumes it.
    */
   async enable(token: string): Promise<RfqEnableResult> {
-    if (typeof token !== 'string' || token === '') {
-      throw new Error("token must be the account owner's JWT");
-    }
     const response = await this.transport({
       method: 'POST',
       url: `${this.apiUrl}${RFQ_ENABLE_PATH}`,
-      headers: { Authorization: `Bearer ${token}` },
+      headers: bearer(token),
     });
     if (response.status < 200 || response.status >= 300) {
       throw new SessionApiError(response.status, response.body);

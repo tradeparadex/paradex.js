@@ -100,7 +100,10 @@ same flow asks the user to sign a subkey registration.
   the account is near its limit. The call needs the owner login below,
   since a session cannot enable RFQ, and it is idempotent: on an enabled
   account it returns the same state, so it is safe to call whenever an RFQ
-  order is refused with `RFQ_NOT_ENABLED`. It can take tens of seconds.
+  order is refused with `RFQ_NOT_ENABLED`. RFQ is enabled per account,
+  so pass a sub-account as `app.enableRfq({ account })`. It can take up
+  to 30 s; a slow call ends as a retryable 503 `SERVICE_UNAVAILABLE`, and
+  calling again resumes it.
 
 - **Owner login prompt.** `listApprovals()`, `revokeApproval()` and
   `enableRfq()` need the

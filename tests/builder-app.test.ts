@@ -495,6 +495,39 @@ describe('approvals', () => {
     expect(enables[0]?.body).toBeUndefined();
   });
 
+  test('enables RFQ on a sub-account with its own owner login', async () => {
+    const SUB = '0x5ab';
+    const { app, requests } = await setup({
+      server: {
+        override: (req) =>
+          req.method === 'POST' && new URL(req.url).pathname === '/v2/auth'
+            ? {
+                status: 200,
+                body: {
+                  jwt_token: jwtFor(
+                    req.headers['PARADEX-STARKNET-ACCOUNT'] ?? '',
+                    NOW + 300,
+                  ),
+                },
+              }
+            : req.method === 'POST' &&
+                req.url.endsWith('/v1/account/paradigm/enable')
+              ? { status: 200, body: { account: SUB, status: 'ENABLED' } }
+              : undefined,
+      },
+    });
+    await app.enableRfq();
+    await app.enableRfq({ account: '0x05AB' });
+    const logins = requests('POST', '/v2/auth').map(
+      (r) => r.headers['PARADEX-STARKNET-ACCOUNT'],
+    );
+    expect(logins).toEqual([canonicalFelt(MAIN), canonicalFelt(SUB)]);
+    const enables = requests('POST', '/v1/account/paradigm/enable');
+    expect(enables[1]?.headers.Authorization).toBe(
+      `Bearer ${jwtFor(canonicalFelt(SUB), NOW + 300)}`,
+    );
+  });
+
   test('an injected wallet cannot enable RFQ unless the builder opts in', async () => {
     const key = ethers.Wallet.createRandom();
     const injected: ParadexWallet = {

@@ -137,6 +137,7 @@ export type {
   BuilderOrder,
   BuilderWithdrawParams,
   EstimateBuilderFeeParams,
+  EnableRfqOptions,
   OpenBuilderSessionOptions,
 } from './builder-app.js';
 export type { OnboardOptions } from './owner-auth.js';

@@ -138,6 +138,14 @@ export interface OpenBuilderSessionOptions {
   readonly onDropped?: (reason: SessionGrantError) => void;
 }
 
+export interface EnableRfqOptions {
+  /**
+   * The account to enable: the user's main account by default, or one of
+   * their EVM sub-accounts.
+   */
+  readonly account?: string;
+}
+
 export interface ApproveBuilderOptions {
   /** Defaults to the app's `maxFeeRate`. */
   readonly maxFeeRate?: string;
@@ -509,11 +517,18 @@ export class BuilderApp {
    * provisions the account on Paradigm, the RFQ venue, and registers a
    * Paradigm delegation subkey on the account, which counts against its
    * subkey limit. Needs the owner's login, as {@link listApprovals}; a
-   * session cannot enable RFQ. Safe to call again: an enabled account
-   * gets the same state back. It can take tens of seconds.
+   * session cannot enable RFQ. RFQ is enabled per account: pass
+   * `account` to enable one of the user's EVM sub-accounts, which takes
+   * its own owner login. Safe to call again: an enabled account gets the
+   * same state back. It can take up to 30 s; a slow call ends as a
+   * retryable 503 `SERVICE_UNAVAILABLE`, and calling again resumes it.
    */
-  async enableRfq(): Promise<RfqEnableResult> {
-    return await this.rfq.enable(await this.ownerLogin(RFQ_LOGIN));
+  async enableRfq(options: EnableRfqOptions = {}): Promise<RfqEnableResult> {
+    const account =
+      options.account != null
+        ? canonicalFelt(options.account)
+        : this.accountState.address;
+    return await this.rfq.enable(await this.ownerLogin(RFQ_LOGIN, account));
   }
 
   /**
@@ -529,7 +544,10 @@ export class BuilderApp {
     );
   }
 
-  private async ownerLogin(purpose: OwnerLoginPurpose): Promise<string> {
+  private async ownerLogin(
+    purpose: OwnerLoginPurpose,
+    account: string = this.accountState.address,
+  ): Promise<string> {
     if (!this.canManageApprovals) {
       throw new BuilderAppError(
         'OWNER_LOGIN_NEEDS_PARADEX_APP',
@@ -538,7 +556,7 @@ export class BuilderApp {
           : `Enabling RFQ with an injected wallet signs in to the Paradex app, which the wallet flags as another site. Have the user enable RFQ in the Paradex app (${SIWE_DOMAINS[this.params.environment]}), or set allowCrossSiteOwnerLogin.`,
       );
     }
-    return await this.ownerAuth.login(this.accountState.address);
+    return await this.ownerAuth.login(account);
   }
 
   /**

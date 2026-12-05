@@ -73,6 +73,16 @@ describe('RfqClient.enable', () => {
     });
   });
 
+  test.each([null, { status: 'ENABLED' }, { account: 7, status: 'ENABLED' }])(
+    'turns a 200 with %p into INVALID_RESPONSE',
+    async (body) => {
+      const { client } = setup(() => ({ status: 200, body }));
+      await expect(client.enable('jwt-1')).rejects.toMatchObject({
+        code: 'INVALID_RESPONSE',
+      });
+    },
+  );
+
   test.each([
     [400, 'TOKEN_LIMIT_REACHED', /too many subkeys/],
     [409, 'SUBKEY_REVOKED', /support/],
@@ -90,6 +100,20 @@ describe('RfqClient.enable', () => {
     const description = describeApiError(error);
     expect(description).toMatchObject({ code, status, retryable: false });
     expect(description.hint).toMatch(hint);
+  });
+
+  test('a slow enable that ends as 503 is retryable', async () => {
+    const { client } = setup(() => ({
+      status: 503,
+      body: { error: 'SERVICE_UNAVAILABLE', message: 'timeout' },
+    }));
+    const error: unknown = await client
+      .enable('jwt-1')
+      .catch((e: unknown) => e);
+    expect(describeApiError(error)).toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      retryable: true,
+    });
   });
 
   test("passes Paradigm's reason through on REQUEST_NOT_ALLOWED", async () => {

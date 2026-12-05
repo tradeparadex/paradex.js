@@ -190,7 +190,8 @@ export class BuilderCodesClient {
   }
 }
 
-function bearer(token: string): Record<string, string> {
+/** The `Authorization` header for an account owner's JWT. */
+export function bearer(token: string): Record<string, string> {
   if (typeof token !== 'string' || token === '') {
     throw new Error("token must be the account owner's JWT");
   }
