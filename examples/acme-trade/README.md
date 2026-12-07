@@ -1,6 +1,6 @@
 # Acme Trade
 
-A small demo builder app on `@paradex/sdk`. Acme Trade is a made-up company. The app runs on Paradex testnet and only uses the SDK: no raw API calls and no subkeys.
+A small demo builder app on `@paradex/sdk`. Acme Trade is a made-up company. The app runs on Paradex testnet and uses the SDK, with no subkeys. The SDK has no RFQ methods yet, so the block-trade screen sends `/v1/rfqs` requests through the session's `accounts.request`.
 
 What a user does:
 
@@ -57,12 +57,14 @@ The session asks for the `trade` and `trade:rfq` scopes. The SDK has no RFQ call
 
 The testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders: each `yarn e2e` run buys 0.001 BTC and keeps the position. `yarn e2e:rfq` executes a real testnet block trade when a maker quotes. At the end each run revokes the builder's approval, which ends the test wallet's sessions with that builder. `ethers` comes from the repo root. Variables, all in the gitignored `.env.local`:
 
-| Variable                 | Used for                                         |
-| ------------------------ | ------------------------------------------------ |
-| `VITE_BUILDER_ACCOUNT`   | The builder's Paradex account                    |
-| `VITE_FEE_RATE`          | Fee per order as a fraction, default `0.0005`    |
-| `VITE_MAX_FEE_RATE`      | The most the user approves, default the fee rate |
-| `TRADER_PRIVATE_KEY`     | The funded test wallet                           |
-| `NEW_WALLET_PRIVATE_KEY` | Optional wallet to open a new account for        |
-| `BUY_LIMIT_PRICE`        | A price above the ask, so the order fills        |
-| `SCREENSHOT_DIR`         | Where screenshots go, default `screenshots/`     |
+| Variable                      | Used for                                                                                              |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `VITE_BUILDER_ACCOUNT`        | The builder's Paradex account                                                                         |
+| `VITE_FEE_RATE`               | Fee per order as a fraction, default `0.0005`                                                         |
+| `VITE_MAX_FEE_RATE`           | The most the user approves, default the fee rate                                                      |
+| `TRADER_PRIVATE_KEY`          | The funded test wallet                                                                                |
+| `NEW_WALLET_PRIVATE_KEY`      | Optional wallet to open a new account for                                                             |
+| `BUY_LIMIT_PRICE`             | A price above the ask, so the order fills                                                             |
+| `SCREENSHOT_DIR`              | Where screenshots go, default `screenshots/`                                                          |
+| `RFQ_QUOTE_WAIT_S`            | How long `e2e:rfq` waits for a quote, default 30                                                      |
+| `RFQ_BUILDER_EXECUTE_BLOCKED` | Skip the builder execute in `e2e:rfq` and record it as blocked with this reason, while a gate is shut |

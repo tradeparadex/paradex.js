@@ -88,7 +88,7 @@ Connecting an injected wallet or a Privy embedded wallet, restoring a session af
 
 #### `acme-trade/` - A small builder web app (testnet)
 
-A browser app on `BuilderApp`: connect a wallet, open an account, approve the builder fee, trade, read fills and end the session. See [its README](acme-trade/README.md).
+A browser app on `BuilderApp`: connect a wallet, open an account, approve the builder fee, trade, read fills, trade a block of options through RFQ and end the session. See [its README](acme-trade/README.md).
 
 ## Running Examples
 

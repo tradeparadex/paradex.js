@@ -342,20 +342,20 @@ async function withBuilder(): Promise<void> {
 
 try {
   await demo();
-  if (process.argv.includes('--demo')) process.exit(0);
-  const enabled = await enable();
-  if (enabled) {
+  const enabled = process.argv.includes('--demo') ? undefined : await enable();
+  if (enabled === true) {
     await noBuilder();
     await withBuilder();
-  } else {
+  } else if (enabled === false) {
     for (const name of ['no builder', 'builder session', 'revoke mid-RFQ']) {
       record(name, 'blocked', 'RFQ could not be enabled for the trader');
     }
   }
 } finally {
-  await connectTrader(traderKey)
-    .then(async (app) => await app.revokeApproval())
-    .catch(() => undefined);
+  if (traderKey !== '')
+    await connectTrader(traderKey)
+      .then(async (app) => await app.revokeApproval())
+      .catch(() => undefined);
   const dir = process.env.SCREENSHOT_DIR ?? 'screenshots/rfq';
   await mkdir(dir, { recursive: true });
   await writeFile(

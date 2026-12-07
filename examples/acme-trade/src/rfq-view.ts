@@ -52,6 +52,9 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
   let quote: { price: string; quantity?: string } | 'NO_MATCH' = 'NO_MATCH';
   let timer: ReturnType<typeof setTimeout> | undefined;
   let executedAt = 0;
+  // The legs as sent: the RFQ list answers with Paradigm market names
+  // (BTC-PERPETUAL), while fills use Paradex names (BTC-USD-PERP).
+  let sentLegs: readonly RfqLeg[] = [];
 
   const rfqs = (): RfqClient => {
     client ??= backend.rfq();
@@ -139,13 +142,15 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
     if (rfq == null) return;
     const current = rfq;
     try {
-      const [latest, bbo] = await Promise.all([
-        rfqs().get(current.id, current.label ?? ''),
-        current.state === 'OPEN' ? rfqs().bbo(current.id) : undefined,
-      ]);
+      // A closed RFQ has no quotes (the bbo answers NOT_FOUND), so read
+      // the state first and ask for quotes only while it is open.
+      const latest = await rfqs().get(current.id, current.label ?? '');
       if (rfq?.id !== current.id) return;
       rfq = latest ?? current;
-      quote = executablePrice(bbo, side);
+      quote =
+        rfq.state === 'OPEN'
+          ? executablePrice(await rfqs().bbo(rfq.id), side)
+          : 'NO_MATCH';
     } catch (error) {
       // A closed RFQ has no quotes; anything else is worth showing.
       if (rfq?.state === 'OPEN') say(errorText(error), 'error');
@@ -178,13 +183,21 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
     return row;
   }
 
-  /** The block trade's fills, with the builder fee each paid. */
+  /**
+   * The block trade's fills, with the builder fee each paid, once every
+   * leg has one. The window is wide because `created_at` is the server's
+   * clock and `executedAt` the browser's.
+   */
   async function showFills(legs: readonly RfqLeg[]): Promise<boolean> {
     const markets = new Set(legs.map((l) => l.market));
     const fills = (await backend.listRecentFills()).filter(
-      (f) => markets.has(f.market) && f.created_at >= executedAt - 5000,
+      (f) =>
+        f.fill_type === 'BLOCK_TRADE' &&
+        markets.has(f.market) &&
+        f.created_at >= executedAt - 60_000,
     );
-    if (fills.length === 0) return false;
+    if ([...markets].some((m) => !fills.some((f) => f.market === m)))
+      return false;
     $('rfq-fills-box').hidden = false;
     $('rfq-fills').replaceChildren(...fills.map(fillRow));
     const total = fills.reduce(
@@ -222,6 +235,7 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
     void run('Requesting quotes…', async () => {
       stopPolling();
       const legs = readLegs();
+      sentLegs = legs;
       side = field('side').value as Side;
       const strategy = legs.filter((l) => l.price == null);
       if (strategy.length === 0)
@@ -274,7 +288,7 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
       say('Block trade sent. Waiting for the fills…');
       // The execute answers 202: the trade settles a moment later.
       for (let attempt = 0; attempt < 10; attempt++) {
-        if (await showFills(current.legs)) {
+        if (await showFills(sentLegs)) {
           rfq = (await rfqs().get(current.id, current.label ?? '')) ?? current;
           showQuote();
           $<HTMLButtonElement>('rfq-execute').hidden = true;
