@@ -27,6 +27,12 @@ const KEPLR_OZ_V0_17_0_CLASS_HASH =
   '0x06cc43e9a4a0036cd09d8a997c61df18d7e4fa9459c907a4664b4e56b679d187';
 const XVERSE_ARGENT_V0_4_0_CLASS_HASH =
   '0x0663fc01a0dbe1bacc4cd2a4c856eb9784b255a20988aa33d4d52b6fc20bd024';
+// The Outis wallet's account. It is Argent's account v0.5.0 with only its
+// text constants renamed (https://github.com/outis-wallet/account). It answers
+// `get_owner_type` and lays out its signatures as Argent v0.4.0 does. An
+// account with more than one owner fails `get_owner_type`, so it is refused.
+const OUTIS_V0_5_0_CLASS_HASH =
+  '0x00eb49f5299d144f0b2e434e483758fb6d7d8241632534d86b098047fe4e2b42';
 
 type SignatureFormat =
   | 'argent-v0.3.0'
@@ -85,7 +91,8 @@ export class AccountSupport {
 
     if (
       this.testClassHash(ARGENT_V0_4_0_CLASS_HASH) ||
-      this.testClassHash(XVERSE_ARGENT_V0_4_0_CLASS_HASH)
+      this.testClassHash(XVERSE_ARGENT_V0_4_0_CLASS_HASH) ||
+      this.testClassHash(OUTIS_V0_5_0_CLASS_HASH)
     ) {
       const ownerTypeResp = (await this.contract.call(
         'get_owner_type',
