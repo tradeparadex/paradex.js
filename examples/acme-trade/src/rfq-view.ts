@@ -51,7 +51,6 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
   let tick: string | undefined;
   let quote: { price: string; quantity?: string } | 'NO_MATCH' = 'NO_MATCH';
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let executedAt = 0;
   // The legs as sent: the RFQ list answers with Paradigm market names
   // (BTC-PERPETUAL), while fills use Paradex names (BTC-USD-PERP).
   let sentLegs: readonly RfqLeg[] = [];
@@ -185,16 +184,19 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
 
   /**
    * The block trade's fills, with the builder fee each paid, once every
-   * leg has one. The window is wide because `created_at` is the server's
-   * clock and `executedAt` the browser's.
+   * leg has one. `seen` holds the fill ids from before the execute, so an
+   * earlier trade on the same legs never counts.
    */
-  async function showFills(legs: readonly RfqLeg[]): Promise<boolean> {
+  async function showFills(
+    legs: readonly RfqLeg[],
+    seen: ReadonlySet<string>,
+  ): Promise<boolean> {
     const markets = new Set(legs.map((l) => l.market));
     const fills = (await backend.listRecentFills()).filter(
       (f) =>
         f.fill_type === 'BLOCK_TRADE' &&
         markets.has(f.market) &&
-        f.created_at >= executedAt - 60_000,
+        !seen.has(f.id),
     );
     if ([...markets].some((m) => !fills.some((f) => f.market === m)))
       return false;
@@ -277,7 +279,7 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
       const current = rfq;
       const price =
         tick != null ? roundToTick(quote.price, tick, side) : quote.price;
-      executedAt = Date.now();
+      const seen = new Set((await backend.listRecentFills()).map((f) => f.id));
       await rfqs().execute(current.id, {
         price,
         quantity: current.quantity,
@@ -288,7 +290,7 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
       say('Block trade sent. Waiting for the fills…');
       // The execute answers 202: the trade settles a moment later.
       for (let attempt = 0; attempt < 10; attempt++) {
-        if (await showFills(sentLegs)) {
+        if (await showFills(sentLegs, seen)) {
           rfq = (await rfqs().get(current.id, current.label ?? '')) ?? current;
           showQuote();
           $<HTMLButtonElement>('rfq-execute').hidden = true;

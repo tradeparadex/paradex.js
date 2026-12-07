@@ -291,7 +291,9 @@ async function withBuilder(): Promise<void> {
       const fee = (await page.textContent('#rfq-fee-total')) ?? '';
       record(
         'builder: execute with fee',
-        /filled/.test(executed) && /earned/.test(fee)
+        /filled/.test(executed) &&
+          /earned/.test(fee) &&
+          !/earned 0 USDC/.test(fee)
           ? 'pass'
           : /REQUEST_NOT_ALLOWED|BUILDER_CODES_NOT_ENABLED/.test(executed)
             ? 'blocked'
