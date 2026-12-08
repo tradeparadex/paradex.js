@@ -1,0 +1,23 @@
+{
+  "name": "acme-trade",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "tsx --test src/*.test.ts",
+    "e2e": "tsx --env-file=.env.local e2e/flow.ts",
+    "e2e:rfq": "tsx --env-file=.env.local e2e/rfq.ts",
+    "e2e:failures": "tsx --env-file=.env.local e2e/failures.ts"
+  },
+  "dependencies": {
+    "@paradex/sdk": "link:../.."
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "playwright-core": "^1.59.0",
+    "tsx": "^4.20.6",
+    "typescript": "~5.9.3",
+    "vite": "^7.0.0"
+  }
+}
