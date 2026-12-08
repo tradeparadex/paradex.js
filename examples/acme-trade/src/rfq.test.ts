@@ -2,15 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  blockBuilderFeeEstimate,
   defaultSpread,
   executablePrice,
   isExpired,
+  legBuilderFee,
   netPriceLabel,
   packageTick,
   parseOption,
+  rfqClient,
   rfqStatus,
   roundToTick,
+  type Request,
   type Rfq,
+  type RfqEvent,
 } from './rfq.ts';
 
 test('packageTick is the gcd of ratio times tick', () => {
@@ -152,4 +157,160 @@ test('defaultSpread picks a call spread on the nearest expiry, with a hedge', ()
   );
   assert.equal(parseOption('BTC-USD-PERP'), undefined);
   assert.equal(parseOption('BTC-USD-11DEC26-58000-C')?.strike, 58000);
+});
+
+test('legBuilderFee charges the rate on the underlying, capped for options', () => {
+  // Testnet, 8 Dec: a 63000/64000 call spread at 0.00001 with BTC at
+  // 47,555.7 charged 0.475557 on each option leg.
+  assert.equal(
+    legBuilderFee({
+      quantity: '1',
+      ratio: '1',
+      feeRate: '0.00001',
+      underlyingPrice: '47555.7',
+      optionPremium: '13',
+    }),
+    '0.475557',
+  );
+  // At 0.0005 the same legs hit 12.5% of their premium: 1.5 on 12.
+  assert.equal(
+    legBuilderFee({
+      quantity: '1',
+      ratio: '1',
+      feeRate: '0.0005',
+      underlyingPrice: '47544.6',
+      optionPremium: '12',
+    }),
+    '1.5',
+  );
+  // A perp hedge has no premium cap; size is quantity times ratio.
+  assert.equal(
+    legBuilderFee({
+      quantity: '0.5',
+      ratio: '2',
+      feeRate: '0.0005',
+      underlyingPrice: '100000',
+    }),
+    '50',
+  );
+});
+
+test('blockBuilderFeeEstimate is the most every leg can pay', () => {
+  const legs = [
+    { market: 'BTC-USD-31DEC26-100000-C', side: 'BUY', ratio: '1' },
+    { market: 'BTC-USD-31DEC26-110000-C', side: 'SELL', ratio: '1' },
+    { market: 'BTC-USD-PERP', side: 'SELL', ratio: '1', price: '1' },
+  ] as const;
+  assert.equal(blockBuilderFeeEstimate(legs, '1', '0.0005', '100000'), '150');
+});
+
+/** A fake API: answers each request from `routes` and records it. */
+function fakeApi(routes: (req: Parameters<Request>[0]) => unknown): {
+  request: Request;
+  sent: Parameters<Request>[0][];
+} {
+  const sent: Parameters<Request>[0][] = [];
+  return {
+    sent,
+    request: async (req) => {
+      sent.push(req);
+      return routes(req);
+    },
+  };
+}
+
+const openRfq = (id: string, label: string): Rfq => ({
+  id,
+  label,
+  state: 'OPEN',
+  quantity: '1',
+  expires_at: Date.now() + 60_000,
+  legs: [],
+});
+
+test('rfqClient reports the venue reason from the rfq channel', async () => {
+  let emit: (event: RfqEvent) => void = () => undefined;
+  const { request } = fakeApi((req) =>
+    req.method === 'POST' ? { request_id: 'r1' } : { results: [] },
+  );
+  const client = rfqClient(request, async (handler) => {
+    emit = handler;
+    return () => undefined;
+  });
+  const pending = client.execute('rfq-1', {
+    price: '7',
+    quantity: '1',
+    side: 'BUY',
+    label: 'x',
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  emit({
+    type: 'RESULT',
+    rfq_id: 'rfq-1',
+    result: { status: 'FAILED', request_id: 'r1', message: 'side not allowed' },
+  });
+  await assert.rejects(pending, /Execute refused: side not allowed/);
+});
+
+test('rfqClient takes a RESULT that arrives before the 202 is read', async () => {
+  let emit: (event: RfqEvent) => void = () => undefined;
+  const { request, sent } = fakeApi((req) => {
+    if (req.method === 'POST') {
+      // The venue answers on the socket before the HTTP response is read.
+      emit({
+        type: 'RESULT',
+        rfq_id: 'rfq-9',
+        result: { status: 'SUCCESS', request_id: 'r9' },
+      });
+      return { request_id: 'r9' };
+    }
+    return { results: [openRfq('rfq-9', 'mine')] };
+  });
+  const client = rfqClient(request, async (handler) => {
+    emit = handler;
+    return () => undefined;
+  });
+  const rfq = await client.create({
+    legs: [],
+    quantity: '1',
+    label: 'mine',
+    side: 'SELL',
+  });
+  assert.equal(rfq.id, 'rfq-9');
+  assert.deepEqual((sent[0]?.body as { side?: string }).side, 'SELL');
+});
+
+test('rfqClient follows next until it finds the RFQ', async () => {
+  const { request, sent } = fakeApi((req) =>
+    req.path.includes('cursor=p2')
+      ? { results: [openRfq('rfq-2', 'b')], next: null }
+      : { results: [], next: 'p2' },
+  );
+  const client = rfqClient(request);
+  assert.equal((await client.get('rfq-2'))?.id, 'rfq-2');
+  assert.equal(sent.length, 2);
+  assert.equal(await client.get('rfq-missing'), undefined);
+});
+
+test('rfqClient keeps a rejected trade reason per RFQ', async () => {
+  let emit: (event: RfqEvent) => void = () => undefined;
+  const { request } = fakeApi(() => ({ request_id: 'r3' }));
+  const client = rfqClient(request, async (handler) => {
+    emit = handler;
+    return () => undefined;
+  });
+  const pending = client.cancel('rfq-3');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  emit({
+    type: 'TRADE',
+    rfq_id: 'rfq-3',
+    trade: { state: 'REJECTED', reason: 'risk check' },
+  });
+  emit({
+    type: 'RESULT',
+    rfq_id: 'rfq-3',
+    result: { status: 'SUCCESS', request_id: 'r3' },
+  });
+  await pending;
+  assert.equal(client.tradeRejection('rfq-3'), 'risk check');
 });

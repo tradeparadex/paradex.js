@@ -37,7 +37,9 @@ The session asks for the `trade` and `trade:rfq` scopes. The SDK has no RFQ call
 - **Request quotes** creates the RFQ. Strategy legs carry no price; a hedge leg carries any positive price and trades at the mark.
 - The card polls `/v1/rfqs/{id}/bbo` every 2 s and shows the best executable price, rounded to the package tick (the gcd of each strategy leg's ratio × price tick): up for a buy, down for a sell. A zero or negative price is valid and reads as a credit. No executable quote reads as `NO_MATCH`.
 - **Execute** takes that price as a fill-or-kill order naming Acme Trade as the builder, then shows the block trade's fills and the builder fee each paid. **Cancel RFQ** deletes it. An RFQ that expires closes on its own.
-- Create and execute answer `202`; the result comes on the `rfq` websocket channel, which is JSON on the binary socket. The app polls the RFQ list and fills instead.
+- Create, execute and cancel answer `202` with a `request_id`. The app reads the `rfq` websocket channel through `session.accounts.subscribe` and waits for the matching `RESULT`, so a refusal shows the venue's reason. A rejected trade shows the reason too. State and fills still come from the RFQ list and fills.
+- The card sends one RFQ at a time, committed to the chosen side: cancel the open one before requesting quotes again. Execute is fill-or-kill for the whole quantity, so it waits for a quote that covers all of it.
+- Every leg pays the builder fee on its size × the underlying's price, the hedge included. An option leg pays at most 12.5% of its premium. Before Execute the card shows the most the fee can come to.
 - A session's RFQ calls need Paradex to allow RFQ for the builder's sessions. Until it does they fail with `REQUEST_NOT_ALLOWED`.
 
 ## Good to know
@@ -55,7 +57,7 @@ The session asks for the `trade` and `trade:rfq` scopes. The SDK has no RFQ call
 | `yarn e2e:failures` | Triggers each failure on testnet and prints its code                                                   |
 | `yarn e2e:rfq`      | RFQ on testnet: enable, with and without a builder, revoke mid-RFQ; `--demo` runs only the demo screen |
 
-The testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders: each `yarn e2e` run buys 0.001 BTC and keeps the position. `yarn e2e:rfq` executes a real testnet block trade when a maker quotes. At the end each run revokes the builder's approval, which ends the test wallet's sessions with that builder. `ethers` comes from the repo root. Variables, all in the gitignored `.env.local`:
+The testnet runs need Google Chrome and a funded testnet test wallet with an EVM-owned account. They place real testnet orders: each `yarn e2e` run buys 0.002 BTC (a limit buy and a market buy of 0.001) and keeps the position. `yarn e2e:rfq` executes a real testnet block trade when a maker quotes, and cancels any RFQ it leaves open. At the end each run revokes the builder's approval, which ends the test wallet's sessions with that builder. `ethers` comes from the repo root. Variables, all in the gitignored `.env.local`:
 
 | Variable                      | Used for                                                                                              |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------- |

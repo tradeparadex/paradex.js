@@ -2,7 +2,7 @@ import * as Paradex from '@paradex/sdk';
 
 import type { Backend } from './backend.ts';
 import { APP_NAME, MARKET, type AcmeConfig } from './config.ts';
-import { rfqClient } from './rfq.ts';
+import { rfqClient, type RfqEvent } from './rfq.ts';
 
 /** Every session can trade on the book and through RFQ. */
 const SCOPES = ['trade', 'trade:rfq'] as const;
@@ -102,6 +102,11 @@ export function liveBackend(
       const current = live();
       return rfqClient(
         async (req) => await current.accounts.request(current.account, req),
+        // The rfq channel is JSON; the SDK hands it over as objects.
+        async (handler) =>
+          await current.accounts.subscribe(current.account, 'rfq', (data) => {
+            handler(data as RfqEvent);
+          }),
       );
     },
     listRecentFills: async () =>

@@ -18,6 +18,7 @@ import {
   rfqLabel,
   roundToTick,
   type RfqClient,
+  type RfqEvent,
 } from '../src/rfq.ts';
 
 import {
@@ -66,6 +67,85 @@ async function waitForQuote(
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   return undefined;
+}
+
+/**
+ * Cancels the RFQ if it is still open and waits until the list reads it
+ * closed, so the next create is not refused for an RFQ already open.
+ */
+async function closeRfq(rfqs: RfqClient, id: string): Promise<void> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const rfq = await rfqs.get(id);
+    if (rfq == null || rfq.state === 'CLOSED') return;
+    if (attempt === 0) await rfqs.cancel(id);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** RFQ calls on a plain session of the trader's, with no builder. */
+async function plainRfqs(): Promise<{
+  rfqs: RfqClient;
+  account: string;
+  request: (
+    req: Parameters<Paradex.SessionAccounts['request']>[1],
+  ) => Promise<unknown>;
+  close: () => Promise<void>;
+}> {
+  const app = await connectTrader(traderKey);
+  const connector = new Paradex.SessionConnector({
+    environment: 'testnet',
+    paradexChain: app.config.paradexChainId,
+    owner: {
+      getChainId: app.wallet.getChainId,
+      getAddress: app.wallet.getAddress,
+      signTypedData: async ({ typedData }) =>
+        await app.wallet.signTypedData(typedData),
+    },
+    storage: Paradex.Session.memoryStorage(),
+  });
+  const session = await connector.open({
+    account: app.account.address,
+    scopes: ['trade', 'trade:rfq'],
+  });
+  const accounts = new Paradex.SessionAccounts({
+    session,
+    environment: 'testnet',
+    paradexChain: app.config.paradexChainId,
+  });
+  const account = app.account.address;
+  const request = async (
+    req: Parameters<Paradex.SessionAccounts['request']>[1],
+  ): Promise<unknown> => await accounts.request(account, req);
+  return {
+    rfqs: rfqClient(
+      request,
+      async (handler) =>
+        await accounts.subscribe(account, 'rfq', (data) => {
+          handler(data as RfqEvent);
+        }),
+    ),
+    account,
+    request,
+    close: async () => {
+      await accounts.revoke().catch(() => undefined);
+    },
+  };
+}
+
+/** Cancels the RFQs this script opened that are still open. */
+async function cancelOpenRfqs(): Promise<void> {
+  const { rfqs, request, close } = await plainRfqs();
+  try {
+    const page = (await request({
+      method: 'GET',
+      path: '/v1/rfqs?state=OPEN&page_size=100',
+    })) as { results?: readonly { id: string; label?: string }[] };
+    for (const rfq of page.results ?? []) {
+      if (rfq.label?.startsWith('acme-') === true) await closeRfq(rfqs, rfq.id);
+    }
+  } finally {
+    await close();
+  }
 }
 
 async function demo(): Promise<void> {
@@ -129,30 +209,8 @@ async function enable(): Promise<boolean> {
 
 /** A block trade on a plain session: no builder named anywhere. */
 async function noBuilder(): Promise<void> {
-  const app = await connectTrader(traderKey);
-  const connector = new Paradex.SessionConnector({
-    environment: 'testnet',
-    paradexChain: app.config.paradexChainId,
-    owner: {
-      getChainId: app.wallet.getChainId,
-      getAddress: app.wallet.getAddress,
-      signTypedData: async ({ typedData }) =>
-        await app.wallet.signTypedData(typedData),
-    },
-    storage: Paradex.Session.memoryStorage(),
-  });
-  const session = await connector.open({
-    account: app.account.address,
-    scopes: ['trade', 'trade:rfq'],
-  });
-  const accounts = new Paradex.SessionAccounts({
-    session,
-    environment: 'testnet',
-    paradexChain: app.config.paradexChainId,
-  });
-  const rfqs = rfqClient(
-    async (req) => await accounts.request(app.account.address, req),
-  );
+  const { rfqs, close } = await plainRfqs();
+  const opened: string[] = [];
   try {
     const state = await rfqs.platformState();
     const legs = defaultSpread(await rfqs.markets(), 'BTC', Date.now());
@@ -169,7 +227,8 @@ async function noBuilder(): Promise<void> {
       ),
     );
     const label = rfqLabel('acme-nobuilder', Date.now(), Math.random());
-    const rfq = await rfqs.create({ legs, quantity: '1', label });
+    const rfq = await rfqs.create({ legs, quantity: '1', label, side: 'BUY' });
+    opened.push(rfq.id);
     record(
       'no builder: create',
       'pass',
@@ -182,7 +241,7 @@ async function noBuilder(): Promise<void> {
         'blocked',
         `No maker quote in ${QUOTE_WAIT_S} s (NO_MATCH): the RFQ maker may be down`,
       );
-      await rfqs.cancel(rfq.id);
+      await closeRfq(rfqs, rfq.id);
       record('no builder: cancel', 'pass', rfq.id);
       return;
     }
@@ -199,19 +258,23 @@ async function noBuilder(): Promise<void> {
       label: `${label}-x`,
     });
     await new Promise((resolve) => setTimeout(resolve, 5000));
-    const after = await rfqs.get(rfq.id, label);
+    const after = await rfqs.get(rfq.id);
     record(
       'no builder: execute',
       after?.state === 'CLOSED' && Number(after.filled_quantity ?? '0') > 0
         ? 'pass'
         : 'fail',
-      `price ${price}: ${after?.state ?? 'not found'} ${after?.closed_reason ?? ''} filled ${after?.filled_quantity ?? '?'}`,
+      `price ${price}: ${after?.state ?? 'not found'} ${after?.closed_reason ?? ''} filled ${after?.filled_quantity ?? '?'}${rfqs.tradeRejection(rfq.id) != null ? `, rejected: ${rfqs.tradeRejection(rfq.id)}` : ''}`,
     );
+    // An execute that did not fill leaves the RFQ open.
+    await closeRfq(rfqs, rfq.id);
     const second = await rfqs.create({
       legs,
       quantity: '1',
       label: `${label}-c`,
+      side: 'BUY',
     });
+    opened.push(second.id);
     await rfqs.cancel(second.id);
     record('no builder: cancel', 'pass', second.id);
   } catch (error) {
@@ -221,7 +284,8 @@ async function noBuilder(): Promise<void> {
       errorText(error),
     );
   } finally {
-    await accounts.revoke().catch(() => undefined);
+    for (const id of opened) await closeRfq(rfqs, id).catch(() => undefined);
+    await close();
   }
 }
 
@@ -354,6 +418,8 @@ try {
     }
   }
 } finally {
+  // The revoke case leaves its RFQ open; so may a failed case.
+  if (traderKey !== '') await cancelOpenRfqs().catch(() => undefined);
   if (traderKey !== '')
     await connectTrader(traderKey)
       .then(async (app) => await app.revokeApproval())

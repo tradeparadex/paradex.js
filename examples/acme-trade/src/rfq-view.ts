@@ -6,6 +6,7 @@ import { APP_NAME, type AcmeConfig } from './config.ts';
 import { DEMO_RFQ } from './demo.ts';
 import { bps, errorText, usdc } from './format.ts';
 import {
+  blockBuilderFeeEstimate,
   defaultSpread,
   executablePrice,
   isExpired,
@@ -51,6 +52,9 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
   let tick: string | undefined;
   let quote: { price: string; quantity?: string } | 'NO_MATCH' = 'NO_MATCH';
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Bumped by stopPolling(): a poll() that resumes after an await from an
+  // older generation writes nothing and arms no timer.
+  let generation = 0;
   // The legs as sent: the RFQ list answers with Paradigm market names
   // (BTC-PERPETUAL), while fills use Paradex names (BTC-USD-PERP).
   let sentLegs: readonly RfqLeg[] = [];
@@ -111,14 +115,24 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
   }
 
   function stopPolling(): void {
+    generation += 1;
     if (timer != null) clearTimeout(timer);
     timer = undefined;
   }
 
+  const isOpen = (): boolean =>
+    rfq?.state === 'OPEN' && !isExpired(rfq, Date.now());
+
+  /** Whether the quote covers the whole RFQ: execute is fill-or-kill. */
+  const coversRfq = (q: { quantity?: string }): boolean =>
+    rfq == null ||
+    q.quantity == null ||
+    Number(q.quantity) >= Number(rfq.quantity);
+
   function showQuote(): void {
     if (rfq == null) return;
     $('rfq-status').textContent = rfqStatus(rfq, Date.now());
-    const open = rfq.state === 'OPEN' && !isExpired(rfq, Date.now());
+    const open = isOpen();
     $<HTMLButtonElement>('rfq-cancel').hidden = !open;
     if (quote === 'NO_MATCH') {
       $('rfq-quote').textContent = open
@@ -133,24 +147,33 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
     $('rfq-quote').textContent =
       `${quote.price}${quote.quantity != null ? ` for ${quote.quantity}` : ''}`;
     $('rfq-price').textContent = `${price} · ${netPriceLabel(price, side)}`;
-    $<HTMLButtonElement>('rfq-execute').hidden = !open;
+    const whole = coversRfq(quote);
+    if (!whole) {
+      $('rfq-quote').textContent +=
+        ` (the RFQ is for ${rfq.quantity}; Execute waits for a quote for all of it)`;
+    }
+    $<HTMLButtonElement>('rfq-execute').hidden = !open || !whole;
   }
 
   /** Polls the RFQ and its quotes until it closes or expires. */
   async function poll(): Promise<void> {
     if (rfq == null) return;
     const current = rfq;
+    const mine = generation;
     try {
       // A closed RFQ has no quotes (the bbo answers NOT_FOUND), so read
       // the state first and ask for quotes only while it is open.
-      const latest = await rfqs().get(current.id, current.label ?? '');
-      if (rfq?.id !== current.id) return;
-      rfq = latest ?? current;
-      quote =
-        rfq.state === 'OPEN'
-          ? executablePrice(await rfqs().bbo(rfq.id), side)
+      const latest = (await rfqs().get(current.id)) ?? current;
+      if (mine !== generation) return;
+      rfq = latest;
+      const next =
+        latest.state === 'OPEN'
+          ? executablePrice(await rfqs().bbo(latest.id), side)
           : 'NO_MATCH';
+      if (mine !== generation) return;
+      quote = next;
     } catch (error) {
+      if (mine !== generation) return;
       // A closed RFQ has no quotes; anything else is worth showing.
       if (rfq?.state === 'OPEN') say(errorText(error), 'error');
     }
@@ -235,14 +258,14 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void run('Requesting quotes…', async () => {
-      stopPolling();
+      // Execute takes the open RFQ's side and tick, so one RFQ at a time.
+      if (isOpen()) throw new Error('Cancel the open RFQ first.');
       const legs = readLegs();
-      sentLegs = legs;
-      side = field('side').value as Side;
+      const newSide = field('side').value as Side;
       const strategy = legs.filter((l) => l.price == null);
       if (strategy.length === 0)
         throw new Error('Add at least one leg that is not a hedge.');
-      tick = packageTick(
+      const newTick = packageTick(
         await Promise.all(
           strategy.map(async (l) => ({
             ratio: l.ratio,
@@ -250,22 +273,30 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
           })),
         ),
       );
+      let created: Rfq;
       try {
-        rfq = await rfqs().create({
+        created = await rfqs().create({
           legs,
           quantity: field('quantity').value.trim(),
           label: rfqLabel(APP_NAME, Date.now(), Math.random()),
+          side: newSide,
         });
       } catch (error) {
         if (Paradex.Errors.isCode(error, 'RFQ_NOT_ENABLED'))
           $('rfq-enable').hidden = false;
         throw error;
       }
+      stopPolling();
+      rfq = created;
+      side = newSide;
+      tick = newTick;
+      sentLegs = legs;
       quote = 'NO_MATCH';
       $('rfq-enable').hidden = true;
       $('rfq-live').hidden = false;
       $('rfq-fills-box').hidden = true;
       $('rfq-tick').textContent = tick;
+      $('rfq-fee-rate').textContent = await feeEstimate(legs, created.quantity);
       say('RFQ sent to makers. Quotes show here as they arrive.');
       await poll();
     });
@@ -275,6 +306,8 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
     void run('Executing…', async () => {
       if (rfq == null || quote === 'NO_MATCH')
         throw new Error('No quote to take');
+      if (!coversRfq(quote))
+        throw new Error('The quote does not cover the whole RFQ.');
       stopPolling();
       const current = rfq;
       const price =
@@ -288,10 +321,15 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
         builder: { account: config.builderAccount, feeRate: config.feeRate },
       });
       say('Block trade sent. Waiting for the fills…');
-      // The execute answers 202: the trade settles a moment later.
+      // The venue has taken the order; the trade settles a moment later.
       for (let attempt = 0; attempt < 10; attempt++) {
+        const rejected = rfqs().tradeRejection(current.id);
+        if (rejected != null) {
+          await poll();
+          throw new Error(`The block trade was rejected: ${rejected}`);
+        }
         if (await showFills(sentLegs, seen)) {
-          rfq = (await rfqs().get(current.id, current.label ?? '')) ?? current;
+          rfq = (await rfqs().get(current.id)) ?? current;
           showQuote();
           $<HTMLButtonElement>('rfq-execute').hidden = true;
           say(`Block trade filled at ${price}.`);
@@ -301,7 +339,7 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
       }
       await poll();
       say(
-        'No fills yet: the makers may have pulled their quote (NO_MATCH). Check the RFQ status.',
+        'The venue took the order but no fills have shown up yet. Check the RFQ status.',
         'error',
       );
     });
@@ -313,13 +351,39 @@ export function rfqView({ backend, config, demo, run, say }: RfqViewDeps): {
       stopPolling();
       await rfqs().cancel(rfq.id);
       say('RFQ cancelled.');
-      // The cancel is asynchronous too: show the state the list reports.
+      // The list can lag the venue a moment: show the state it reports.
       await new Promise((resolve) => setTimeout(resolve, demo ? 0 : 1500));
       await poll();
     });
   });
 
-  $('rfq-fee-rate').textContent = `${bps(config.feeRate)} on each leg`;
+  const feeBasis = `${bps(config.feeRate)} of each leg's size × the underlying's price`;
+
+  /**
+   * The rate, and the most the fee can come to: every leg pays on the
+   * underlying's notional, the hedge included. Option legs pay less when
+   * 12.5% of their premium is lower.
+   */
+  async function feeEstimate(
+    legs: readonly RfqLeg[],
+    quantity: string,
+  ): Promise<string> {
+    const underlying = legs[0]?.market.split('-')[0];
+    try {
+      const mark = await rfqs().markPrice(`${underlying ?? 'BTC'}-USD-PERP`);
+      const most = blockBuilderFeeEstimate(
+        legs,
+        quantity,
+        config.feeRate,
+        mark,
+      );
+      return `${feeBasis}: up to ${usdc(most)} (option legs at most 12.5% of their premium)`;
+    } catch {
+      return feeBasis;
+    }
+  }
+
+  $('rfq-fee-rate').textContent = feeBasis;
 
   return {
     show: async () => {

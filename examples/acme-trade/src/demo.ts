@@ -3,7 +3,13 @@ import type { BuilderStats, Fill } from '@paradex/sdk';
 
 import type { Backend } from './backend.ts';
 import type { AcmeConfig } from './config.ts';
-import type { Rfq, RfqClient, RfqLeg } from './rfq.ts';
+import {
+  legBuilderFee,
+  parseOption,
+  type Rfq,
+  type RfqClient,
+  type RfqLeg,
+} from './rfq.ts';
 
 /** Made-up numbers, used only for screens labelled "Demo data". */
 export const DEMO_ORDER = { size: '0.5', price: '100000' } as const;
@@ -25,6 +31,8 @@ export const DEMO_RFQ = {
     { market: 'BTC-USD-PERP', side: 'SELL', ratio: '1', price: '1' },
   ] satisfies readonly RfqLeg[],
   quantity: '1',
+  /** BTC's price, which every leg's builder fee is charged on. */
+  underlying: '100000',
   ask: '1250',
   bid: '1180',
   /** What each leg fills at when the package trades at the ask. */
@@ -36,11 +44,7 @@ export const DEMO_RFQ = {
 } as const;
 
 /** RFQ calls with made-up quotes: the maker answers on the second poll. */
-function demoRfq(
-  fills: Fill[],
-  config: AcmeConfig,
-  estimateFee: (size: string, price: string) => string,
-): RfqClient {
+function demoRfq(fills: Fill[], config: AcmeConfig): RfqClient {
   const rfqs = new Map<string, Rfq>();
   let polls = 0;
   const update = (id: string, change: Partial<Rfq>): void => {
@@ -51,7 +55,10 @@ function demoRfq(
     platformState: async () => 'AVAILABLE',
     markets: async () => DEMO_RFQ.legs.map((l) => l.market),
     tick: async (market) => (market.endsWith('-PERP') ? '0.1' : '5'),
+    markPrice: async () => DEMO_RFQ.underlying,
     create: async ({ legs, quantity, label }) => {
+      if ([...rfqs.values()].some((r) => r.state === 'OPEN'))
+        throw new Error('Cancel the open RFQ first');
       const now = Date.now();
       const rfq: Rfq = {
         id: `demo-rfq-${rfqs.size + 1}`,
@@ -74,16 +81,17 @@ function demoRfq(
       }
       return rfqs.get(id);
     },
-    bbo: async () => {
+    bbo: async (id) => {
       polls += 1;
+      const quantity = rfqs.get(id)?.quantity ?? DEMO_RFQ.quantity;
       return polls < 2
         ? { mark_price: '1215' }
         : {
             mark_price: '1215',
             best_executable_ask_price: DEMO_RFQ.ask,
-            best_executable_ask_quantity: DEMO_RFQ.quantity,
+            best_executable_ask_quantity: quantity,
             best_executable_bid_price: DEMO_RFQ.bid,
-            best_executable_bid_quantity: DEMO_RFQ.quantity,
+            best_executable_bid_quantity: quantity,
           };
     },
     execute: async (id, { quantity, side, builder }) => {
@@ -113,7 +121,15 @@ function demoRfq(
             ? {
                 builder: builder.account,
                 builder_fee_rate: config.feeRate,
-                builder_fee: estimateFee(size, price),
+                builder_fee: legBuilderFee({
+                  quantity,
+                  ratio: leg.ratio,
+                  feeRate: config.feeRate,
+                  underlyingPrice: DEMO_RFQ.underlying,
+                  ...(parseOption(leg.market) != null
+                    ? { optionPremium: price }
+                    : {}),
+                }),
               }
             : {}),
         });
@@ -127,6 +143,7 @@ function demoRfq(
     cancel: async (id) => {
       update(id, { state: 'CLOSED', closed_reason: 'CANCELLED' });
     },
+    tradeRejection: () => undefined,
   };
 }
 
@@ -149,7 +166,7 @@ export function demoBackend(config: AcmeConfig): Backend {
   const estimateFee = (size: string, price: string): string =>
     Paradex.estimateBuilderFee({ size, price, feeRate: config.feeRate });
 
-  const rfq = demoRfq(fills, config, estimateFee);
+  const rfq = demoRfq(fills, config);
 
   return {
     connect: async () => ({

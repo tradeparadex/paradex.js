@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { ethers } from 'ethers';
 
+import { bps } from '../src/format.ts';
+
 import {
   connectTrader,
   env,
@@ -74,7 +76,9 @@ try {
   );
   const fill = await page.locator('#fills tr').first().innerText();
   log('fill', fill);
-  assert.match(fill, /^Buy\s+0\.001\s.*5 bps/);
+  // The fill row shows the rate the app was started with.
+  const rate = bps(process.env.VITE_FEE_RATE || '0.0005').replace('.', '\\.');
+  assert.match(fill, new RegExp(`^Buy\\s+0\\.001\\s.*${rate}`));
   await shot('07-fill');
 
   // A market order: it takes no price.
