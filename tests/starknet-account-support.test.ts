@@ -647,6 +647,85 @@ test('Xverse Argent v0.4.0 with Webauthn signer', async () => {
   expect(result.ok).toBe(false);
 });
 
+const OUTIS_CLASS_HASH =
+  '0x00eb49f5299d144f0b2e434e483758fb6d7d8241632534d86b098047fe4e2b42';
+
+// Signatures the Outis wallet made for the Paradex "STARK Key" typed data on
+// SN_MAIN, for the account 0x5a924b9c…64e99f, with a test owner key.
+const OUTIS_OWNER_R =
+  '0x27de604397a6dc6fceee49c8343d568c4e1687e39c3e37379a8387c19baa60';
+const OUTIS_OWNER_SIGNATURE = [
+  '0x0', // Signer type: Starknet
+  '0x2abbefdcbf731195ee2acd186441eb536e86f888327b3655cffbd07b57dbf26', // Public key
+  OUTIS_OWNER_R, // R
+  '0x4c0bd696ca01d1639e360951dfa28346274de2c166c0e93c4aed7fa8baebc4f', // S
+];
+
+test('Outis v0.5.0 with Starknet signer, default signature', async () => {
+  const { accountSupport, contract } = setup(OUTIS_CLASS_HASH);
+
+  jest
+    .spyOn(contract, 'call')
+    .mockResolvedValue(new Starknet.CairoCustomEnum({ Starknet: {} }));
+
+  const result = await accountSupport.check();
+  expect(result.ok).toBe(true);
+
+  const seed = accountSupport.getSeedFromSignature([
+    '0x1', // Signatures count
+    ...OUTIS_OWNER_SIGNATURE,
+  ]);
+  expect(seed).toBe(OUTIS_OWNER_R);
+});
+
+test('Outis v0.5.0 with Starknet signer, guardian signature', async () => {
+  const { accountSupport, contract } = setup(OUTIS_CLASS_HASH);
+
+  jest
+    .spyOn(contract, 'call')
+    .mockResolvedValue(new Starknet.CairoCustomEnum({ Starknet: {} }));
+
+  const result = await accountSupport.check();
+  expect(result.ok).toBe(true);
+
+  // The owner's signature first, then the guardian's.
+  const seed = accountSupport.getSeedFromSignature([
+    '0x2', // Signatures count
+    ...OUTIS_OWNER_SIGNATURE,
+    '0x0', // Guardian signer type: Starknet
+    '0x2133139d54f32feba295318c89362fef9fbe7aacce2e8ee0a4d50e0edb54112', // Guardian public key
+    '0x7c72e3487b0ddfd29a0f32787695ebca42c280bbd1071677fea857e2cb6580e', // Guardian R
+    '0x42859b874fba6285e92c08109d5980791557ebb825812e730cdfe0b4466c604', // Guardian S
+  ]);
+  expect(seed).toBe(OUTIS_OWNER_R);
+});
+
+test.each(['Secp256k1', 'Secp256r1', 'Eip191', 'Webauthn'])(
+  'Outis v0.5.0 with %s signer',
+  async (signerType) => {
+    const { accountSupport, contract } = setup(OUTIS_CLASS_HASH);
+
+    jest
+      .spyOn(contract, 'call')
+      .mockResolvedValue(new Starknet.CairoCustomEnum({ [signerType]: {} }));
+
+    const result = await accountSupport.check();
+    expect(result.ok).toBe(false);
+  },
+);
+
+test('Outis v0.5.0 with more than one owner', async () => {
+  const { accountSupport, contract } = setup(OUTIS_CLASS_HASH);
+
+  // Argent v0.5.0 code reverts `get_owner_type` when the account has several
+  // owners. getAccountSupport() turns the rejection into a refusal.
+  jest
+    .spyOn(contract, 'call')
+    .mockRejectedValue(new Error('Contract call reverted'));
+
+  await expect(accountSupport.check()).rejects.toThrow();
+});
+
 test('Unknown class hash', async () => {
   const { accountSupport } = setup('0x0000');
 
